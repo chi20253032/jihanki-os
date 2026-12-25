@@ -25,7 +25,8 @@ DEFAULT = {
     ],
     "servos": [{"home": 90, "hold": 600, "size": "L"} for _ in range(3)],
     "users": {},
-    "sessions": {},
+    "sessions": {},         # 1.1までが使う。前の版に戻っても壊れないよう空のまま残す
+    "sess": {},
     "next_id": 100,
     "days": {},
     "guest": {"day": "", "total": 0, "dev": {}},
@@ -50,9 +51,9 @@ class Store:
                 self.d[k] = json.loads(json.dumps(DEFAULT[k]))
         for k in DEFAULT["settings"]:
             self.d["settings"].setdefault(k, DEFAULT["settings"][k])
-        for k, v in list(self.d["sessions"].items()):   # 1.1までの形を直す
-            if isinstance(v, str):
-                self.d["sessions"][k] = {"u": v, "t": 0, "ip": "", "d": "前からの端末"}
+        for k, v in self.d["sessions"].items():         # 古い形のログイン情報を引っ越す
+            self.d["sess"][k] = v if isinstance(v, dict) else {"u": v, "t": 0, "ip": "", "d": "前からの端末"}
+        self.d["sessions"] = {}
         self.saves = 0
         if self.recovered:
             os.rename(self._tmp(), FILE)        # 控えは残したまま直す

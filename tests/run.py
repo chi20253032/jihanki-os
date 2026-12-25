@@ -9,6 +9,7 @@ PORT = 8310
 MOCK = {
 "machine.py": '''
 import sys, os
+PWRON_RESET=1
 def reset_cause(): return 1
 def reset(): print("RESET"); sys.exit(42)
 class Timer:
@@ -237,7 +238,7 @@ def scenario(p, d, rel):
     call("POST", "/api/admin/unblock", {"ip": "10.0.0.66"}, A); ok(call("GET", "/api/state", ip="10.0.0.66")["_s"] == 200, "手動で解除")
     rs = [call("GET", "/api/state", ip="10.0.0.77")["_s"] for _ in range(100)]; ok(rs[0] == 200 and rs[-1] == 429, "連続アクセスを止める")
     ok(call("POST", "/api/login", {"name": "a" * 9000, "pw": "x"})["_s"] == 400, "大きすぎる内容を断る")
-    bk = call("GET", "/api/admin/backup", sid=A); bk.pop("_s"); ok(bk["data"]["sessions"] == {} and len(json.dumps(bk)) > 1500, "控えを書き出す")
+    bk = call("GET", "/api/admin/backup", sid=A); bk.pop("_s"); ok(bk["data"]["sess"] == {} and bk["data"]["sessions"] == {} and len(json.dumps(bk)) > 1500, "控えを書き出す")
     call("POST", "/api/admin/settings", {"name": "かえた"}, A); ok("壊れて" in call("POST", "/api/admin/restore", {"data": {}}, A)["error"], "おかしい控えを断る")
     big = {**bk, "pad": "x" * 9000}; ok(call("POST", "/api/admin/restore", big, U)["_s"] == 400, "一般は大きい内容を送れない")
     ok(call("POST", "/api/admin/restore", big, A)["_s"] == 200 and call("GET", "/api/state")["name"] == "おうち自販機", "控えから復元")
@@ -271,6 +272,8 @@ def scenario(p, d, rel):
     ok("確認待ち" in call("POST", "/api/buy", {**Q, "rid": "z2"}, U)["error"], "確認が済むまで売らない")
     call("POST", "/api/admin/pending", {"refund": True}, A); ok(call("GET", "/api/state", sid=U)["me"]["balance"] == bal, "停電ぶんを返金")
     p.kill(); (d / "data/state.json").write_text('{"bro'); p.boot(); ok(call("GET", "/api/state", sid=A)["me"]["admin"], "保存が壊れても控えから戻る")
+    for _ in range(8): p.kill(); p.boot()
+    ok(json.loads((d / "data/boot.json").read_text())["fails"] == 0 and call("GET", "/api/admin", sid=A)["sys"]["slot"] == "a", "電源を何度入れ直しても、前の版に戻らない")
     # 更新
     time.sleep(3)
     release.release(rel, 0, KEY); ok("古い版" in call("POST", "/api/admin/update_check", {}, A)["error"], "古い版への更新を断る")

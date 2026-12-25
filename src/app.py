@@ -124,11 +124,11 @@ class App:
         if not sid:
             return None
         k = crypt.sha(sid)[:32]
-        s = self.d["sessions"].get(k)
+        s = self.d["sess"].get(k)
         if not s:
             return None
         if s["t"] and now() and now() - s["t"] > 7_776_000:      # 90日で切れる
-            self.d["sessions"].pop(k)
+            self.d["sess"].pop(k)
             return None
         if s["ip"] != req.ip:
             s["ip"] = req.ip
@@ -159,11 +159,11 @@ class App:
     # ===== 端末と守り =====
     async def devices(self, req, uid):
         me = crypt.sha(req.session())[:32]
-        return {"rows": [{"id": k[:10], "d": s["d"], "ip": s["ip"], "t": s["t"], "me": k == me} for k, s in self.d["sessions"].items() if s["u"] == uid]}
+        return {"rows": [{"id": k[:10], "d": s["d"], "ip": s["ip"], "t": s["t"], "me": k == me} for k, s in self.d["sess"].items() if s["u"] == uid]}
 
     async def device_out(self, req, uid):
         i = str(req.body["id"])
-        ss = self.d["sessions"]
+        ss = self.d["sess"]
         for k in [k for k in ss if ss[k]["u"] == uid and (k[:10] == i or i == "others" and k != crypt.sha(req.session())[:32])]:
             ss.pop(k)
             self.sudo.pop(k, None)
@@ -182,7 +182,7 @@ class App:
         if not self.has_sudo(req):
             raise ApiError("sudo", 428)
         d = dict(self.d)
-        d["sessions"] = {}
+        d["sess"] = {}
         d["pending"] = None
         return {"jihanki_backup": 1, "version": self.ver["version"], "t": now(), "data": d}
 
@@ -210,7 +210,7 @@ class App:
         for k in self.d["settings"]:
             if k in d["settings"]:
                 self.d["settings"][k] = d["settings"][k]
-        self.d["sessions"].clear()
+        self.d["sess"].clear()
         self.d["pending"] = None
         self.sudo.clear()
         self.st.save()
@@ -363,7 +363,7 @@ class App:
 
     def open_session(self, req, uid):
         sid = crypt.token(24)
-        s = self.d["sessions"]
+        s = self.d["sess"]
         while len(s) >= 40:
             s.pop(next(iter(s)))
         dev = device(req.headers.get("user-agent", ""))
@@ -433,13 +433,13 @@ class App:
         return {"me": self.me(uid)}
 
     async def logout(self, req, _):
-        self.d["sessions"].pop(crypt.sha(req.session())[:32], None)
+        self.d["sess"].pop(crypt.sha(req.session())[:32], None)
         self.st.save()
         req.cookie = "sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
         return {"ok": True}
 
     def drop_sessions(self, uid):
-        s = self.d["sessions"]
+        s = self.d["sess"]
         for k in [k for k in s if s[k]["u"] == uid]:
             s.pop(k)
 
@@ -1008,6 +1008,9 @@ class App:
         except OSError:
             pass
         self.k.spawn("見張り", self.t_beat)
+        if machine.reset_cause() == machine.PWRON_RESET and not self.boot.is_trial and self.boot.s["fails"]:
+            self.boot.s["fails"] -= 1       # 電源の入れ直しは、起動の失敗に数えない
+            self.boot.save()
         why = {1: "電源が入りました", 3: "再起動しました"}.get(machine.reset_cause(), "起動しました")
         if portal.napt and hasattr(portal.napt, "crashed") and portal.napt.crashed():
             self.k.log("error", "致命的なエラーで止まったので、自動で再起動しました")
