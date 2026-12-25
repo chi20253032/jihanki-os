@@ -321,7 +321,7 @@ class App:
                 u["ip"] = ""
         self.d["guest"]["dev"] = {}
 
-    async def guest_join(self, req, _):
+    async def guest_join(self, req, me):
         s = self.d["settings"]
         if not req.guest or not s["guest_on"]:
             raise ApiError("友達Wi-Fiにつないでから開いてください", 403)
@@ -329,13 +329,21 @@ class App:
         self.idle()
         self.guest_day()
         users = self.d["users"]
-        uid = None
-        for i, u in users.items():
-            if u.get("guest") and u["ip"] == req.ip:
-                uid = i
+        uid = me if me in users and users[me].get("guest") else None    # 入り直しても、さっきの続きから
+        if uid is None:
+            for i, u in users.items():
+                if u.get("guest") and u["ip"] == req.ip:
+                    uid = i
+        elif users[uid]["ip"] != req.ip:
+            users[uid]["ip"] = req.ip
         if uid is None:         # 同じスマホなら、さっきの続きから
-            if sum(1 for u in users.values() if u.get("guest")) >= 20:
-                raise ApiError("今日の友達アカウント（20人）がいっぱいです")
+            gs = [i for i, u in users.items() if u.get("guest")]
+            if len(gs) >= 20:           # 今つないでいない、まだ何ももらっていない人から片付ける
+                idle = [i for i in gs if not users[i]["ip"] and not users[i].get("used")]
+                if not idle:
+                    raise ApiError("今日の友達アカウント（20人）がいっぱいです")
+                self.drop_sessions(idle[0])
+                users.pop(idle[0])
             base, n = name[:13], 2
             while self.find(name):
                 name = "%s%d" % (base, n)
