@@ -1,0 +1,16 @@
+diff --git a/ports/rp2/lwip_inc/lwipopts.h b/ports/rp2/lwip_inc/lwipopts.h
+index da45a57..1c1ba15 100644
+--- a/ports/rp2/lwip_inc/lwipopts.h
++++ b/ports/rp2/lwip_inc/lwipopts.h
+@@ -16,4 +16,11 @@
+ 
+ extern uint32_t rosc_random_u32(void);
+ 
++// ネット中継 (jihanki-os)
++struct pbuf;
++struct netif;
++int jihanki_ip4_input(struct pbuf *p, struct netif *in);
++#define LWIP_HOOK_IP4_INPUT(p, in) jihanki_ip4_input(p, in)
++#define PBUF_POOL_SIZE 32
++
+ #endif // MICROPY_INCLUDED_RP2_LWIP_LWIPOPTS_H

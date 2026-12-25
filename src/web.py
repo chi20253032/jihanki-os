@@ -1,0 +1,144 @@
+# Webサーバー
+import asyncio
+import json
+import os
+
+
+class ApiError(Exception):
+    def __init__(self, msg, status=400):
+        super().__init__(msg)
+        self.msg = msg
+        self.status = status
+
+
+REASON = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
+          409: "Conflict", 426: "Upgrade Required", 428: "Precondition Required", 429: "Too Many Requests", 500: "Error", 503: "Busy"}
+
+
+class Request:
+    def __init__(self, method, target):
+        self.method = method
+        self.path, _, q = target.partition("?")
+        self.query = {}
+        for part in q.split("&"):
+            k, _, v = part.partition("=")
+            if k:
+                self.query[k] = v
+        self.headers = {}
+        self.body = {}
+        self.cookie = None          # 返事につけるCookie
+        self.ip = ""
+        self.guest = False          # 友達Wi-Fiから来た
+
+    def session(self):
+        for part in self.headers.get("cookie", "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "sid":
+                return v
+        return ""
+
+
+class Server:
+    def __init__(self, dispatch, root, log, page="index", catch=False):
+        self.dispatch = dispatch
+        self.root = root
+        self.log = log
+        self.file = page
+        self.catch = catch          # どのURLでも同じ画面を返す（設定モード用）
+        self.count = 0
+        self.guard = None
+        self.token = "1"            # 画面の版。古い画面からの操作を断る
+        self.big = None             # 大きい内容（復元）を受け取ってよいか決める関数
+        self.test = False           # テスト用：ヘッダーで友達Wi-Fiのふりをする
+
+    async def start(self, port):
+        return await asyncio.start_server(self._client, "0.0.0.0", port, 8)
+
+    async def _client(self, r, w):
+        self.count += 1
+        try:
+            if self.count > 10:
+                await self._json(w, 503, {"error": "混み合っています。少し待ってください"})
+            else:
+                await self._serve(r, w)
+        except (OSError, asyncio.TimeoutError, EOFError, ValueError) as e:
+            print("通信:", repr(e))
+        except Exception as e:
+            self.log("error", "Web: %r" % e)
+        finally:
+            self.count -= 1
+            try:
+                w.close()
+                await w.wait_closed()
+            except Exception:
+                pass
+
+    async def _serve(self, r, w):
+        line = (await asyncio.wait_for(r.readline(), 5)).decode().split()
+        if len(line) < 2:
+            return
+        req = Request(line[0], line[1])
+        for _ in range(60):
+            h = await asyncio.wait_for(r.readline(), 5)
+            if h in (b"\r\n", b"\n", b""):
+                break
+            k, _, v = h.decode().partition(":")
+            req.headers[k.strip().lower()] = v.strip()
+        addr = w.get_extra_info("peername")
+        req.ip = addr[0] if isinstance(addr, tuple) else ""
+        if self.test:
+            req.ip = req.headers.get("x-test-ip", "")
+        if self.guard and not self.guard.hit(req.ip):
+            return await self._json(w, 429, {"error": "アクセスが多すぎるか、まちがいが続いたので、しばらく止めています"})
+        req.guest = req.ip.startswith("192.168.4.") and not self.catch
+        if req.guest and not req.path.startswith("/api/") and (req.path != "/" or req.headers.get("host", "") != "192.168.4.1"):
+            w.write(b"HTTP/1.1 302 Found\r\nLocation: http://192.168.4.1/\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return await w.drain()
+        size = int(req.headers.get("content-length", "0"))
+        if size < 0 or size > 4096 and not (size <= 60_000 and self.big and self.big(req)):
+            return await self._json(w, 400, {"error": "送った内容が大きすぎます"})
+        raw = await asyncio.wait_for(r.readexactly(size), 20) if size else b""
+        if not req.path.startswith("/api/"):
+            return await self._page(req, w)
+        try:
+            if req.method == "POST":
+                tok = req.headers.get("x-jihanki")      # 別サイトからの勝手な操作を防ぐ
+                if not tok:
+                    raise ApiError("この画面からは操作できません", 403)
+                if tok != self.token:
+                    raise ApiError("画面が古くなっています。読み直してください", 426)
+                req.body = json.loads(raw) if raw else {}
+                if not isinstance(req.body, dict):
+                    raise ApiError("入力がおかしいです")
+            out, status = await self.dispatch(req), 200
+        except ApiError as e:
+            out, status = {"error": e.msg}, e.status
+        except (ValueError, KeyError, TypeError, IndexError) as e:
+            self.log("info", "入力エラー %s: %r" % (req.path, e))
+            out, status = {"error": "入力がおかしいです"}, 400
+        await self._json(w, status, out, req.cookie)
+
+    async def _json(self, w, status, obj, cookie=None):
+        data = json.dumps(obj).encode()
+        head = "HTTP/1.1 %d %s\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: %d\r\n" % (status, REASON.get(status, "OK"), len(data))
+        if cookie:
+            head += "Set-Cookie: " + cookie + "\r\n"
+        w.write((head + "\r\n").encode())
+        w.write(data)
+        await w.drain()
+
+    async def _page(self, req, w):
+        if req.method != "GET" or not (self.catch or req.path in ("/", "/index.html")):
+            w.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return await w.drain()
+        path = self.root + "/www/" + self.file + ".html.gz"
+        w.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Encoding: gzip\r\nCache-Control: no-cache\r\nX-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % os.stat(path)[6]).encode())
+        buf = bytearray(1460)
+        mv = memoryview(buf)
+        with open(path, "rb") as f:
+            while True:
+                n = f.readinto(buf)
+                if not n:
+                    break
+                w.write(mv[:n])
+                await w.drain()

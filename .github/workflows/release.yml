@@ -1,0 +1,33 @@
+name: 自販機の更新を公開
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "VERSION", "NOTES"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: テスト
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q micropython
+          gcc -O1 -fsanitize=address,undefined firmware/napt/test_napt.c -o /tmp/nt && /tmp/nt
+          python3 tools/make_ui.py && git diff --exit-code src/www/index.html
+          python3 tests/run.py
+      - name: 作って署名
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: python3 tools/release.py --build ${{ github.run_number }} --out /tmp/release
+      - name: release ブランチへ
+        run: |
+          cd /tmp/release
+          git init -q -b release
+          git config user.name "jihanki-bot"
+          git config user.email "jihanki-bot@users.noreply.github.com"
+          git add -A && git commit -q -m "build ${{ github.run_number }}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" release

@@ -1,0 +1,99 @@
+# 保存：全部を1つのファイルに入れ、書き終えてから入れ替える（停電しても前か後のどちらかが残る）
+# 注意：前の版に戻ることがあるので、項目は「足す」だけにして、消したり意味を変えたりしない。
+import json
+import os
+
+FILE = "data/state.json"
+
+DEFAULT = {
+    "schema": 1,
+    "settings": {"name": "おうち自販機", "reg_open": True, "sensor": False, "welcome": 0,
+                 "guest_on": False, "guest_pass": "", "guest_points": 300, "guest_limit": 2, "guest_total": 10, "guest_net": True},
+    "products": {
+        "1": {"name": "ONICHA コーン茶", "price": 150, "size": "L", "temp": "cold", "liquid": "#d79a2b", "label": "#f2c230", "cap": "#3a2a1c"},
+        "2": {"name": "お～いお茶", "price": 150, "size": "L", "temp": "cold", "liquid": "#a9b83e", "label": "#1f7a45", "cap": "#f4f6f2"},
+        "3": {"name": "むぎ茶", "price": 130, "size": "L", "temp": "cold", "liquid": "#9a4f1c", "label": "#c8372d", "cap": "#f4f6f2"},
+        "4": {"name": "Qoo りんご", "price": 130, "size": "L", "temp": "cold", "liquid": "#f0dc8c", "label": "#d9343f", "cap": "#2f6fd0"},
+    },
+    "lanes": [
+        {"p": "1", "stock": 0, "on": True, "angle": 10},
+        {"p": "2", "stock": 0, "on": True, "angle": 170},
+        {"p": "3", "stock": 0, "on": True, "angle": 10},
+        {"p": "4", "stock": 0, "on": True, "angle": 170},
+        {"p": None, "stock": 0, "on": True, "angle": 10},
+        {"p": None, "stock": 0, "on": True, "angle": 170},
+    ],
+    "servos": [{"home": 90, "hold": 600, "size": "L"} for _ in range(3)],
+    "users": {},
+    "sessions": {},
+    "next_id": 100,
+    "days": {},
+    "guest": {"day": "", "total": 0, "dev": {}},
+    "pending": None,
+}
+
+
+class Store:
+    def __init__(self):
+        self.recovered = False
+        self.d = self._read(FILE)
+        if self.d is None:
+            self.d = self._read(FILE + ".bak")
+            self.recovered = self.d is not None
+        if self.d is None:
+            self.d = self._read(FILE + ".old")
+            self.recovered = self.d is not None
+        if self.d is None:
+            self.d = json.loads(json.dumps(DEFAULT))
+        for k in DEFAULT:                       # 新しい版で増えた項目を足す
+            if k not in self.d:
+                self.d[k] = json.loads(json.dumps(DEFAULT[k]))
+        for k in DEFAULT["settings"]:
+            self.d["settings"].setdefault(k, DEFAULT["settings"][k])
+        for k, v in list(self.d["sessions"].items()):   # 1.1までの形を直す
+            if isinstance(v, str):
+                self.d["sessions"][k] = {"u": v, "t": 0, "ip": "", "d": "前からの端末"}
+        self.saves = 0
+        if self.recovered:
+            os.rename(self._tmp(), FILE)        # 控えは残したまま直す
+
+    @staticmethod
+    def _read(path):
+        try:
+            os.stat(path)
+            with open(path) as f:
+                d = json.load(f)
+            return d if isinstance(d, dict) and "lanes" in d else None
+        except (OSError, ValueError):
+            return None
+
+    def _tmp(self):
+        with open(FILE + ".tmp", "w") as f:
+            json.dump(self.d, f)
+        return FILE + ".tmp"
+
+    def save(self):
+        tmp = self._tmp()
+        try:
+            os.rename(FILE, FILE + ".bak")      # 1つ前の状態を控えにする
+        except OSError:
+            pass
+        os.rename(tmp, FILE)
+        self.saves += 1
+        if self.saves % 25 == 1:                # ときどき、もう1つ別の控えも作る
+            try:
+                with open(tmp, "w") as f:
+                    json.dump(self.d, f)
+                os.rename(tmp, FILE + ".old")
+            except OSError:
+                pass
+
+    def new_id(self):
+        n = self.d["next_id"]
+        self.d["next_id"] = n + 1
+        return str(n)
+
+
+def load_config():
+    with open("data/config.json") as f:
+        return json.load(f)

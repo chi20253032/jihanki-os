@@ -1,0 +1,5 @@
+secret/
+release/
+__pycache__/
+*.pyc
+demo/

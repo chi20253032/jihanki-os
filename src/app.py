@@ -1,0 +1,1050 @@
+# 自販機OS 本体：API、販売、管理
+import asyncio
+import gc
+import json
+import os
+import time
+import machine
+import network
+
+import crypt
+import portal
+import setup_ap
+import updater
+from drivers import Hardware
+from guard import Guard
+from kernel import Kernel, append, now, today
+from store import Store, load_config
+from web import ApiError, Server
+
+SALES = "data/sales.jsonl"
+
+
+def text(v, limit, what):
+    v = str(v).strip()
+    if not 1 <= len(v) <= limit:
+        raise ApiError("%sは1〜%d文字で入れてください" % (what, limit))
+    return v
+
+
+def device(ua):
+    """端末のだいたいの種類"""
+    ua = ua.lower()
+    for k, name in (("iphone", "iPhone"), ("ipad", "iPad"), ("android", "Android"), ("windows", "Windows"), ("mac os", "Mac"), ("cros", "Chromebook"), ("linux", "Linux")):
+        if k in ua:
+            return name
+    return "不明な端末"
+
+
+def number(v, lo, hi, what):
+    if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+        raise ApiError("%sは%d〜%dで入れてください" % (what, lo, hi))
+    return v
+
+
+def color(v):
+    if not isinstance(v, str) or len(v) != 7 or v[0] != "#":
+        raise ApiError("色の形がおかしいです")
+    int(v[1:], 16)
+    return v
+
+
+class App:
+    def __init__(self, boot, slot):
+        self.boot = boot
+        self.k = Kernel()
+        self.cfg = load_config()
+        self.st = Store()
+        self.d = self.st.d
+        self.hw = Hardware()
+        self.lock = asyncio.Lock()      # サーボ・在庫・更新は一度に1つだけ
+        self.results = {}               # 注文番号 → 結果（通信が切れても二重に買わないため）
+        self.fails = {}
+        self.jobs = 0
+        self.busy = ""
+        self.port = self.cfg.get("port", 80)
+        self.wlan = network.WLAN(network.STA_IF)
+        self.upd = {"state": "", "progress": 0, "found": None}
+        try:
+            with open(slot + "/version.json") as f:
+                self.ver = json.load(f)
+        except (OSError, ValueError):
+            self.ver = {"version": "開発版", "build": 0}
+        self.web = Server(self.dispatch, slot, self.k.log)
+        self.web.test = bool(self.cfg.get("test"))
+        self.guest = portal.Guest(self.d["settings"], self.wlan, self.k.log, self.cfg.get("guest_dns", 53))
+        self.guard = Guard(self.k.log)
+        self.web.guard = self.guard
+        self.token = "%s-%s" % (self.ver["version"], self.ver["build"])
+        self.web.token = self.token
+        self.web.big = self.big_ok
+        self.sudo = {}                  # 管理者パスワードを確認済みの端末 → 期限
+        self.notices = []
+        self.wifi_state = ""
+        self.low_mem = 0
+        self.routes = {
+            "GET /api/devices": (self.devices, 1),
+            "POST /api/device_out": (self.device_out, 1),
+            "POST /api/admin/sudo": (self.sudo_on, 2),
+            "POST /api/admin/unblock": (self.unblock, 2),
+            "POST /api/admin/notices": (self.notices_clear, 2),
+            "GET /api/admin/backup": (self.backup, 2),
+            "POST /api/admin/restore": (self.restore, 2),
+            "POST /api/admin/wifi_spare": (self.wifi_spare, 2),
+            "POST /api/guest": (self.guest_join, 0),
+            "POST /api/admin/guest": (self.guest_admin, 2),
+            "GET /api/state": (self.state, 0),
+            "POST /api/register": (self.register, 0),
+            "POST /api/login": (self.login, 0),
+            "POST /api/logout": (self.logout, 0),
+            "POST /api/buy": (self.buy, 1),
+            "GET /api/result": (self.result, 1),
+            "GET /api/history": (self.history, 1),
+            "POST /api/password": (self.change_pw, 1),
+            "GET /api/admin": (self.admin, 2),
+            "GET /api/admin/sales": (self.sales, 2),
+            "POST /api/admin/product": (self.product, 2),
+            "POST /api/admin/product_delete": (self.product_delete, 2),
+            "POST /api/admin/lane": (self.lane, 2),
+            "POST /api/admin/servo": (self.servo, 2),
+            "POST /api/admin/test": (self.test, 2),
+            "POST /api/admin/user": (self.user, 2),
+            "POST /api/admin/settings": (self.settings, 2),
+            "POST /api/admin/pending": (self.pending, 2),
+            "POST /api/admin/update_check": (self.update_check, 2),
+            "POST /api/admin/update_apply": (self.update_apply, 2),
+            "POST /api/admin/update_source": (self.update_source, 2),
+            "POST /api/admin/wifi": (self.wifi_again, 2),
+            "POST /api/admin/reboot": (self.reboot, 2),
+        }
+
+    # ===== 認証 =====
+    def who(self, req):
+        sid = req.session()
+        if not sid:
+            return None
+        k = crypt.sha(sid)[:32]
+        s = self.d["sessions"].get(k)
+        if not s:
+            return None
+        if s["t"] and now() and now() - s["t"] > 7_776_000:      # 90日で切れる
+            self.d["sessions"].pop(k)
+            return None
+        if s["ip"] != req.ip:
+            s["ip"] = req.ip
+        return s["u"] if s["u"] in self.d["users"] else None
+
+    def big_ok(self, req):
+        uid = self.who(req)
+        return req.path == "/api/admin/restore" and uid and not req.guest and self.d["users"][uid]["admin"]
+
+    def has_sudo(self, req):
+        t = self.sudo.get(crypt.sha(req.session())[:32])
+        return t is not None and time.ticks_diff(t, time.ticks_ms()) > 0
+
+    async def sudo_on(self, req, uid):
+        key = "sudo" + uid
+        self.throttle(key)
+        self.failed(key)
+        u = self.d["users"][uid]
+        if not crypt.same(await crypt.password(str(req.body["pw"])[:64], u["salt"]), u["hash"]):
+            self.guard.fail(req.ip)
+            raise ApiError("パスワードがちがいます", 403)
+        self.fails.pop(key, None)
+        if len(self.sudo) > 20:
+            self.sudo.clear()
+        self.sudo[crypt.sha(req.session())[:32]] = time.ticks_add(time.ticks_ms(), 900_000)     # 15分
+        return {"ok": True}
+
+    # ===== 端末と守り =====
+    async def devices(self, req, uid):
+        me = crypt.sha(req.session())[:32]
+        return {"rows": [{"id": k[:10], "d": s["d"], "ip": s["ip"], "t": s["t"], "me": k == me} for k, s in self.d["sessions"].items() if s["u"] == uid]}
+
+    async def device_out(self, req, uid):
+        i = str(req.body["id"])
+        ss = self.d["sessions"]
+        for k in [k for k in ss if ss[k]["u"] == uid and (k[:10] == i or i == "others" and k != crypt.sha(req.session())[:32])]:
+            ss.pop(k)
+            self.sudo.pop(k, None)
+        self.st.save()
+        return {"ok": True}
+
+    async def unblock(self, req, uid):
+        self.guard.free(str(req.body["ip"]))
+        return {"ok": True}
+
+    async def notices_clear(self, req, uid):
+        self.notices.clear()
+        return {"ok": True}
+
+    async def backup(self, req, uid):
+        if not self.has_sudo(req):
+            raise ApiError("sudo", 428)
+        d = dict(self.d)
+        d["sessions"] = {}
+        d["pending"] = None
+        return {"jihanki_backup": 1, "version": self.ver["version"], "t": now(), "data": d}
+
+    async def restore(self, req, uid):
+        self.idle()
+        b = req.body
+        d = b.get("data")
+        try:
+            ok = b["jihanki_backup"] == 1 and d["schema"] == 1 and len(d["lanes"]) == 6 and len(d["servos"]) == 3
+            for u in d["users"].values():
+                ok = ok and isinstance(u["name"], str) and isinstance(u["balance"], int) and isinstance(u["hash"], str)
+            for p in d["products"].values():
+                ok = ok and isinstance(p["price"], int) and isinstance(p["name"], str) and color(p["liquid"]) and color(p["label"]) and color(p["cap"]) and p["size"] in ("L", "S") and p["temp"] in ("cold", "hot", "room")
+            for x in d["lanes"]:
+                ok = ok and (x["p"] is None or x["p"] in d["products"]) and 0 <= x["stock"] <= 30 and 5 <= x["angle"] <= 175
+            for x in d["servos"]:
+                ok = ok and 5 <= x["home"] <= 175 and 100 <= x["hold"] <= 3000 and x["size"] in ("L", "S")
+            ok = ok and any(u["admin"] for u in d["users"].values())
+        except (KeyError, TypeError, ValueError, AttributeError):
+            ok = False
+        if not ok:
+            raise ApiError("控えのファイルではないか、壊れています")
+        for k in ("products", "lanes", "servos", "users", "next_id", "days"):
+            self.d[k] = d[k]
+        for k in self.d["settings"]:
+            if k in d["settings"]:
+                self.d["settings"][k] = d["settings"][k]
+        self.d["sessions"].clear()
+        self.d["pending"] = None
+        self.sudo.clear()
+        self.st.save()
+        self.k.log("warn", "控えから復元しました")
+        return {"ok": True}
+
+    async def wifi_spare(self, req, uid):
+        ssid = str(req.body["ssid"]).strip()
+        pw = str(req.body["pass"])
+        if len(ssid.encode()) > 32 or pw and not 8 <= len(pw) <= 64:
+            raise ApiError("Wi-Fi名は32文字まで、パスワードは8文字以上です")
+        self.cfg["spare"] = {"ssid": ssid, "pass": pw} if ssid else None
+        setup_ap.save_config(self.cfg)
+        return {"ok": True}
+
+    def alerts(self):
+        out = []
+        if self.low_mem > 2:
+            out.append("メモリが少なくなっています。空いているときに再起動します")
+        for n, t in self.k.tasks.items():
+            if t["restarts"] > 3:
+                out.append("「%s」が何度もやり直しています" % n)
+        v = os.statvfs(".")
+        if v[0] * v[3] < 150_000:
+            out.append("保存できる容量が少なくなっています")
+        if not now():
+            out.append("時計が合っていません。日ごとの集計ができません")
+        for i, lane in enumerate(self.d["lanes"]):
+            if lane["p"] and not lane["on"]:
+                out.append("%d列目が止まっています" % (i + 1))
+        return out
+
+    async def dispatch(self, req):
+        route = self.routes.get(req.method + " " + req.path)
+        if not route:
+            raise ApiError("見つかりません", 404)
+        fn, level = route
+        uid = self.who(req)
+        if level and not uid:
+            raise ApiError("ログインしてください", 401)
+        if level == 2 and not self.d["users"][uid]["admin"]:
+            raise ApiError("管理者だけが使えます", 403)
+        if req.guest and level == 2:
+            raise ApiError("友達Wi-Fiからは管理画面を開けません", 403)
+        if level == 2 and req.method == "POST" and req.path not in ("/api/admin/sudo", "/api/admin/test", "/api/admin/update_check", "/api/admin/notices") and not self.has_sudo(req):
+            raise ApiError("sudo", 428)         # 画面がパスワードを聞いて、もう一度送る
+        return await fn(req, uid)
+
+    def me(self, uid):
+        u = self.d["users"].get(uid)
+        if not u:
+            return None
+        out = {"id": uid, "name": u["name"], "balance": u["balance"], "admin": u["admin"], "guest": bool(u.get("guest"))}
+        if u.get("guest"):
+            out["left"] = self.guest_left(uid, u.get("ip", ""))
+        return out
+
+    # ===== 友達 =====
+    def guest_day(self):
+        """日付が変わったら本数を0に戻し、前の日の友達アカウントを消す"""
+        g = self.d["guest"]
+        t = today()
+        if g["day"] != t and t != "日付なし":
+            if g["day"]:
+                g["total"] = 0
+                g["dev"] = {}
+                for uid in [i for i, u in self.d["users"].items() if u.get("guest")]:
+                    self.drop_sessions(uid)
+                    self.d["users"].pop(uid)
+                self.guest.reset()
+            g["day"] = t
+            self.st.save()
+        return g
+
+    def guest_left(self, uid, ip):
+        """あと何本買えるか。Noneは制限なし"""
+        s = self.d["settings"]
+        g = self.d["guest"]
+        u = self.d["users"][uid]
+        left = []
+        if s["guest_limit"] is not None:
+            used = max(u.get("used", 0), g["dev"].get(ip, 0) if ip else 0)
+            left.append(s["guest_limit"] + u.get("extra", 0) - used)
+        if s["guest_total"] is not None:
+            left.append(s["guest_total"] - g["total"])
+        return max(0, min(left)) if left else None
+
+    def guest_rebind(self):
+        """友達Wi-Fiを出し直すと番号が配り直されるので、ひも付けを外す"""
+        for u in self.d["users"].values():
+            if u.get("guest"):
+                u["ip"] = ""
+        self.d["guest"]["dev"] = {}
+
+    async def guest_join(self, req, _):
+        s = self.d["settings"]
+        if not req.guest or not s["guest_on"]:
+            raise ApiError("友達Wi-Fiにつないでから開いてください", 403)
+        name = text(req.body["name"], 16, "名前")
+        self.idle()
+        self.guest_day()
+        users = self.d["users"]
+        uid = None
+        for i, u in users.items():
+            if u.get("guest") and u["ip"] == req.ip:
+                uid = i
+        if uid is None:         # 同じスマホなら、さっきの続きから
+            if sum(1 for u in users.values() if u.get("guest")) >= 20:
+                raise ApiError("今日の友達アカウント（20人）がいっぱいです")
+            base, n = name[:13], 2
+            while self.find(name):
+                name = "%s%d" % (base, n)
+                n += 1
+            uid = self.st.new_id()
+            users[uid] = {"name": name, "salt": "", "hash": "", "admin": False, "guest": True, "ip": req.ip,
+                          "used": 0, "extra": 0, "balance": s["guest_points"]}
+        self.guest.allow(req.ip, True)
+        self.open_session(req, uid)
+        self.k.log("info", "友達: %s" % users[uid]["name"])
+        return {"me": self.me(uid), "net": bool(portal.napt and s["guest_net"])}
+
+    async def guest_admin(self, req, uid):
+        self.idle()
+        s = self.d["settings"]
+        b = req.body
+        for k, hi, what in (("guest_limit", 10, "1人の本数"), ("guest_total", 99, "全員の本数")):
+            if k in b:
+                s[k] = None if b[k] is None else number(b[k], 0, hi, what)
+        if "guest_points" in b:
+            s["guest_points"] = number(b["guest_points"], 0, 9999, "最初のポイント")
+        if "guest_net" in b:
+            s["guest_net"] = bool(b["guest_net"])
+            self.guest.reset()
+            if s["guest_net"]:
+                for u in self.d["users"].values():
+                    if u.get("guest"):
+                        self.guest.allow(u["ip"], True)
+        if "guest_on" in b:
+            s["guest_on"] = bool(b["guest_on"])
+        if b.get("new_pass") or not s["guest_pass"]:
+            s["guest_pass"] = portal.new_pass()
+        self.st.save()
+        return {"ok": True}
+
+    def find(self, name):
+        for uid, u in self.d["users"].items():
+            if u["name"] == name:
+                return uid
+        return None
+
+    def open_session(self, req, uid):
+        sid = crypt.token(24)
+        s = self.d["sessions"]
+        while len(s) >= 40:
+            s.pop(next(iter(s)))
+        dev = device(req.headers.get("user-agent", ""))
+        u = self.d["users"][uid]
+        if u["admin"] and not any(x["u"] == uid and x["d"] == dev and x["ip"] == req.ip for x in s.values()):
+            self.notices.append({"t": now(), "m": "%sさんが新しい端末（%s）でログインしました" % (u["name"], dev)})
+            self.notices = self.notices[-10:]
+        s[crypt.sha(sid)[:32]] = {"u": uid, "t": now(), "ip": req.ip, "d": dev}
+        self.st.save()
+        req.cookie = "sid=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=7776000" % sid
+
+    async def register(self, req, _):
+        if req.guest:
+            raise ApiError("友達Wi-Fiでは「はじめる」を使ってください", 403)
+        name = text(req.body["name"], 16, "名前")
+        pw = str(req.body["pw"])
+        if not 6 <= len(pw) <= 64:
+            raise ApiError("パスワードは6〜64文字で入れてください")
+        first = not any(u["admin"] for u in self.d["users"].values())
+        if first:
+            self.throttle("setup")
+            if not crypt.same(str(req.body.get("code", "")).strip(), self.cfg["setup_code"]):
+                self.failed("setup")
+                self.guard.fail(req.ip)
+                raise ApiError("初期設定コードがちがいます", 403)
+        elif not self.d["settings"]["reg_open"]:
+            raise ApiError("今は新しい登録を受け付けていません", 403)
+        if len(self.d["users"]) >= 30:
+            raise ApiError("登録できる人数（30人）がいっぱいです")
+        salt = crypt.token(12)
+        h = await crypt.password(pw, salt)
+        if self.find(name):         # 計算を待つ間の同時登録もここで防ぐ
+            raise ApiError("その名前はもう使われています", 409)
+        if first and any(u["admin"] for u in self.d["users"].values()):
+            raise ApiError("管理者はもう登録されています", 409)
+        uid = self.st.new_id()
+        self.d["users"][uid] = {"name": name, "salt": salt, "hash": h, "admin": first,
+                                "balance": 0 if first else self.d["settings"]["welcome"]}
+        self.open_session(req, uid)
+        self.k.log("info", "登録: " + name)
+        return {"me": self.me(uid)}
+
+    def throttle(self, key):
+        n, until = self.fails.get(key, (0, 0))
+        if n >= 5 and time.ticks_diff(until, time.ticks_ms()) > 0:
+            raise ApiError("まちがいが続いたので、1分待ってください", 403)
+
+    def failed(self, key):
+        n = self.fails.get(key, (0, 0))[0] + 1
+        if len(self.fails) > 60:
+            self.fails.clear()
+        self.fails[key] = (n, time.ticks_add(time.ticks_ms(), 60_000))
+
+    async def login(self, req, _):
+        name = str(req.body["name"]).strip()[:16]
+        self.throttle(name)
+        uid = self.find(name)
+        u = self.d["users"].get(uid)
+        self.failed(name)           # 先に数え、合っていたら消す（同時に何回も試すのを防ぐ）
+        h = await crypt.password(str(req.body["pw"])[:64], u["salt"] if u else "none")
+        if not u or u.get("guest") or uid not in self.d["users"] or not crypt.same(h, u["hash"]):
+            self.guard.fail(req.ip)
+            raise ApiError("名前かパスワードがちがいます", 403)
+        self.fails.pop(name, None)
+        self.guard.good(req.ip)
+        self.open_session(req, uid)
+        return {"me": self.me(uid)}
+
+    async def logout(self, req, _):
+        self.d["sessions"].pop(crypt.sha(req.session())[:32], None)
+        self.st.save()
+        req.cookie = "sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+        return {"ok": True}
+
+    def drop_sessions(self, uid):
+        s = self.d["sessions"]
+        for k in [k for k in s if s[k]["u"] == uid]:
+            s.pop(k)
+
+    async def set_pw(self, uid, pw):
+        if not 6 <= len(pw) <= 64:
+            raise ApiError("パスワードは6〜64文字で入れてください")
+        salt = crypt.token(12)
+        h = await crypt.password(pw, salt)
+        u = self.d["users"][uid]
+        u["salt"], u["hash"] = salt, h
+        self.drop_sessions(uid)
+
+    async def change_pw(self, req, uid):
+        key = "pw" + uid
+        self.throttle(key)
+        self.failed(key)
+        u = self.d["users"][uid]
+        if not crypt.same(await crypt.password(str(req.body["old"])[:64], u["salt"]), u["hash"]):
+            raise ApiError("今のパスワードがちがいます", 403)
+        self.fails.pop(key, None)
+        await self.set_pw(uid, str(req.body["pw"]))
+        self.open_session(req, uid)
+        return {"ok": True}
+
+    # ===== 販売 =====
+    def sellable(self, i):
+        lane = self.d["lanes"][i]
+        return bool(lane["p"] and lane["on"] and lane["stock"] > 0)
+
+    async def state(self, req, uid):
+        if not self.lock.locked():
+            self.guest_day()
+            uid = uid if uid in self.d["users"] else None
+        isg = uid and self.d["users"][uid].get("guest")
+        if isg and req.guest and not self.d["users"][uid]["ip"]:
+            self.d["users"][uid]["ip"] = req.ip
+            self.guest.allow(req.ip, True)
+        out = []
+        for i, lane in enumerate(self.d["lanes"]):
+            p = self.d["products"].get(lane["p"])
+            out.append({"i": i, "p": p, "stock": lane["stock"], "on": lane["on"],
+                        "ok": self.sellable(i) and not (isg and not lane.get("guest", True))})
+        return {"name": self.d["settings"]["name"], "busy": self.busy, "lanes": out, "me": self.me(uid),
+                "version": self.ver["version"], "token": self.token, "reg": self.d["settings"]["reg_open"],
+                "guest": req.guest, "limit": self.d["settings"]["guest_limit"],
+                "first": not any(u["admin"] for u in self.d["users"].values())}
+
+    async def result(self, req, uid):
+        r = self.results.get(uid + ":" + req.query.get("rid", ""))
+        return {"done": bool(r), "result": r, "known": r is not None}
+
+    def record(self, uid, pname, price, i, res):
+        append(SALES, json.dumps({"t": now(), "u": uid, "n": pname, "p": price, "l": i, "r": res}))
+
+    def count_day(self, n, pts):
+        days = self.d["days"]
+        v = days.setdefault(today(), [0, 0])
+        v[0] += n
+        v[1] += pts
+        while len(days) > 14:
+            days.pop(min(days))
+
+    async def buy(self, req, uid):
+        i = number(req.body["lane"], 0, 5, "列")
+        rid = text(req.body["rid"], 40, "注文番号")
+        key = uid + ":" + rid
+        if self.results.get(key):
+            return self.results[key]
+        if self.lock.locked() or key in self.results:
+            raise ApiError("ほかの操作をしています。少し待ってください", 409)
+        async with self.lock:
+            u = self.d["users"][uid]
+            lane = self.d["lanes"][i]
+            p = self.d["products"].get(lane["p"])
+            if not self.sellable(i) or not p:
+                raise ApiError("売り切れです", 409)
+            price, pname = p["price"], p["name"]
+            if req.body.get("price") != price or req.body.get("p") != pname:
+                raise ApiError("商品が変わりました。もう一度選んでください", 409)
+            isg = u.get("guest")
+            if isg:
+                if not self.d["settings"]["guest_on"]:
+                    raise ApiError("友達モードは終わりました", 403)
+                if not lane.get("guest", True):
+                    raise ApiError("この商品は友達には売っていません", 403)
+                dev = req.ip if req.guest else u["ip"]
+                if self.guest_left(uid, dev) == 0:
+                    raise ApiError("今日の分は終わりです。また明日！", 409)
+            if u["balance"] < price:
+                raise ApiError("ポイントが足りません", 409)
+            if self.d["pending"]:
+                raise ApiError("前回の販売が確認待ちです。管理者に知らせてください", 409)
+            while len(self.results) > 30:
+                self.results.pop(next(iter(self.results)))
+            self.results[key] = False       # 進行中
+            self.busy = "sell"
+            try:
+                # お金と在庫と「進行中」を一度に保存してから動かす
+                u["balance"] -= price
+                lane["stock"] -= 1
+                self.d["pending"] = {"uid": uid, "lane": i, "price": price, "n": pname, "t": now()}
+                try:
+                    self.st.save()
+                except OSError:
+                    u["balance"] += price
+                    lane["stock"] += 1
+                    self.d["pending"] = None
+                    raise ApiError("保存できなかったので、販売を止めました", 500)
+                sv = self.d["servos"][i // 2]
+                ok = await self.hw.push(i // 2, sv["home"], lane["angle"], sv["hold"], self.d["settings"]["sensor"])
+                self.d["pending"] = None
+                if ok:
+                    if isg:
+                        g = self.d["guest"]
+                        u["used"] += 1
+                        g["total"] += 1
+                        g["dev"][dev] = g["dev"].get(dev, 0) + 1
+                    self.count_day(1, price)
+                    r = {"ok": True, "msg": pname + "が出ました", "balance": u["balance"]}
+                else:
+                    u["balance"] += price
+                    lane["stock"] += 1
+                    lane["on"] = False
+                    r = {"ok": False, "msg": "商品が出なかったので、ポイントを返しました。この列は止めてあります", "balance": u["balance"]}
+                    self.k.log("warn", "%d列目で商品が落ちませんでした" % (i + 1))
+                self.st.save()
+                self.record(uid, pname, price, i, "ok" if ok else "refund")
+                self.results[key] = r
+                return r
+            finally:
+                self.busy = ""
+                if not self.results.get(key):
+                    self.results.pop(key, None)
+
+    async def read_sales(self, uid, limit):
+        rows = []
+        for path in (SALES + ".old", SALES):
+            try:
+                os.stat(path)       # 無いファイルは開かない（PC版で別の通信が切れるのを防ぐ）
+                with open(path) as f:
+                    for n, line in enumerate(f):
+                        if n % 10 == 0:
+                            await asyncio.sleep_ms(0)
+                        try:
+                            r = json.loads(line)
+                        except ValueError:
+                            continue
+                        if uid is None or r["u"] == uid:
+                            rows.append(r)
+                            if len(rows) > limit:
+                                rows.pop(0)
+            except OSError:
+                pass
+        rows.reverse()
+        return rows
+
+    async def history(self, req, uid):
+        return {"rows": await self.read_sales(uid, 30)}
+
+    # ===== 管理 =====
+    async def admin(self, req, uid):
+        gc.collect()
+        v = os.statvfs(".")
+        try:
+            rssi = self.wlan.status("rssi")
+        except Exception:
+            rssi = None
+        return {
+            "products": self.d["products"], "lanes": self.d["lanes"], "servos": self.d["servos"],
+            "settings": self.d["settings"], "pending": self.d["pending"],
+            "users": [{"id": i, "name": u["name"], "balance": u["balance"], "admin": u["admin"], "guest": bool(u.get("guest")),
+                       "used": u.get("used", 0), "left": self.guest_left(i, u.get("ip", "")) if u.get("guest") else None} for i, u in self.d["users"].items()],
+            "guest": {"up": self.guest.up, "error": self.guest.error, "ssid": portal.SSID, "relay": bool(portal.napt), "total": self.d["guest"]["total"],
+                      "traffic": portal.napt.stats() if portal.napt else None},
+            "sys": {"mem_free": gc.mem_free(), "mem_used": gc.mem_alloc(), "disk_free": v[0] * v[3], "disk": v[0] * v[2],
+                    "uptime": self.k.uptime, "rssi": rssi, "ip": self.wlan.ifconfig()[0], "temp": self.hw.temp(),
+                    "slot": self.boot.slot, "note": self.boot.s["note"], "tasks": self.k.tasks, "clock": now()},
+            "events": self.k.events[-30:], "alerts": self.alerts(), "notices": self.notices, "blocked": self.guard.list(), "blocks": self.guard.count,
+            "wifi": {"ssid": self.cfg.get("wifi_ssid", ""), "spare": (self.cfg.get("spare") or {}).get("ssid", ""), "now": self.wifi_state}, "version": self.ver, "update": self.upd,
+            "repo": self.cfg.get("repo", ""), "can_update": bool(self.cfg.get("update_url")),
+        }
+
+    async def sales(self, req, uid):
+        names = {i: u["name"] for i, u in self.d["users"].items()}
+        rows = await self.read_sales(None, 40)
+        for r in rows:
+            r["who"] = names.get(r["u"], "退会した人")
+        return {"days": self.d["days"], "rows": rows}
+
+    def idle(self):
+        if self.lock.locked():
+            raise ApiError("販売か更新の途中です。終わってから変えてください", 409)
+
+    async def product(self, req, uid):
+        self.idle()
+        b = req.body
+        p = {"name": text(b["name"], 20, "商品名"), "price": number(b["price"], 0, 9999, "値段"),
+             "size": b["size"], "temp": b["temp"], "liquid": color(b["liquid"]), "label": color(b["label"]), "cap": color(b["cap"])}
+        if p["size"] not in ("L", "S") or p["temp"] not in ("cold", "hot", "room"):
+            raise ApiError("選択がおかしいです")
+        ps = self.d["products"]
+        pid = b.get("id")
+        if pid is None:
+            if len(ps) >= 40:
+                raise ApiError("商品は40個までです")
+            pid = self.st.new_id()
+        elif pid not in ps:
+            raise ApiError("その商品はありません", 404)
+        for i, lane in enumerate(self.d["lanes"]):
+            if lane["p"] == pid and self.d["servos"][i // 2]["size"] != p["size"]:
+                raise ApiError("%d列目で使っているので、サイズを変えられません" % (i + 1), 409)
+        ps[pid] = p
+        self.st.save()
+        return {"id": pid}
+
+    async def product_delete(self, req, uid):
+        self.idle()
+        pid = req.body["id"]
+        for i, lane in enumerate(self.d["lanes"]):
+            if lane["p"] == pid:
+                raise ApiError("%d列目で使っています。先に列から外してください" % (i + 1), 409)
+        self.d["products"].pop(pid, None)
+        self.st.save()
+        return {"ok": True}
+
+    async def lane(self, req, uid):
+        self.idle()
+        b = req.body
+        i = number(b["i"], 0, 5, "列")
+        lane = dict(self.d["lanes"][i])
+        if "p" in b:
+            p = self.d["products"].get(b["p"])
+            if b["p"] is not None and not p:
+                raise ApiError("その商品はありません", 404)
+            if p and p["size"] != self.d["servos"][i // 2]["size"]:
+                raise ApiError("この列とボトルのサイズが合いません", 409)
+            if b["p"] != lane["p"]:
+                lane["stock"] = 0       # ちがう商品の在庫を引き継がない
+            lane["p"] = b["p"]
+        if "stock" in b:
+            lane["stock"] = number(b["stock"], 0, 30, "在庫") if lane["p"] else 0
+        if "on" in b:
+            lane["on"] = bool(b["on"])
+        if "guest" in b:
+            lane["guest"] = bool(b["guest"])
+        if "angle" in b:
+            lane["angle"] = number(b["angle"], 5, 175, "角度")
+        self.d["lanes"][i] = lane
+        self.st.save()
+        return {"ok": True}
+
+    async def servo(self, req, uid):
+        self.idle()
+        b = req.body
+        n = number(b["n"], 0, 2, "サーボ")
+        s = dict(self.d["servos"][n])
+        if "home" in b:
+            s["home"] = number(b["home"], 5, 175, "角度")
+        if "hold" in b:
+            s["hold"] = number(b["hold"], 100, 3000, "開く時間")
+        if "size" in b:
+            if b["size"] not in ("L", "S"):
+                raise ApiError("サイズがおかしいです")
+            if b["size"] != s["size"]:
+                for lane in self.d["lanes"][n * 2:n * 2 + 2]:
+                    lane["p"] = None
+                    lane["stock"] = 0
+            s["size"] = b["size"]
+        self.d["servos"][n] = s
+        self.st.save()
+        return {"ok": True}
+
+    async def test(self, req, uid):
+        i = number(req.body["i"], 0, 5, "列")
+        self.idle()
+        async with self.lock:
+            self.busy = "test"
+            try:
+                sv = self.d["servos"][i // 2]
+                sensor = self.d["settings"]["sensor"]
+                ok = await self.hw.push(i // 2, sv["home"], self.d["lanes"][i]["angle"], sv["hold"], sensor)
+            finally:
+                self.busy = ""
+        return {"msg": "動かしました" if not sensor else ("落下を確認しました" if ok else "落下センサーは反応しませんでした")}
+
+    async def user(self, req, uid):
+        self.idle()
+        b = req.body
+        users = self.d["users"]
+        t = b["id"]
+        if t not in users:
+            raise ApiError("そのアカウントはありません", 404)
+        act = b["action"]
+        admins = sum(1 for u in users.values() if u["admin"])
+        if act == "points":
+            v = users[t]["balance"] + number(b["n"], -99999, 99999, "ポイント")
+            users[t]["balance"] = number(v, 0, 999999, "残高")
+            self.k.log("info", "%sさんの残高を%+dptしました" % (users[t]["name"], b["n"]))
+        elif act == "extra":
+            if not users[t].get("guest"):
+                raise ApiError("友達アカウントだけです")
+            users[t]["extra"] = users[t].get("extra", 0) + 1
+        elif act == "admin":
+            if users[t].get("guest"):
+                raise ApiError("友達アカウントは管理者にできません")
+            if users[t]["admin"] and admins == 1:
+                raise ApiError("最後の管理者は外せません", 409)
+            users[t]["admin"] = not users[t]["admin"]
+        elif act == "delete":
+            if users[t]["admin"] and admins == 1:
+                raise ApiError("最後の管理者は消せません", 409)
+            self.drop_sessions(t)
+            if users[t].get("guest"):
+                self.guest.allow(users[t]["ip"], False)
+            users.pop(t)
+        elif act == "password":
+            if users[t].get("guest"):
+                raise ApiError("友達アカウントにパスワードはありません")
+            await self.set_pw(t, str(b["pw"]))
+        else:
+            raise ApiError("操作がおかしいです")
+        self.st.save()
+        return {"ok": True}
+
+    async def settings(self, req, uid):
+        s = self.d["settings"]
+        b = req.body
+        if "name" in b:
+            s["name"] = text(b["name"], 16, "自販機の名前")
+        if "welcome" in b:
+            s["welcome"] = number(b["welcome"], 0, 9999, "はじめのポイント")
+        for k in ("reg_open", "sensor"):
+            if k in b:
+                s[k] = bool(b[k])
+        self.st.save()
+        return {"ok": True}
+
+    async def pending(self, req, uid):
+        self.idle()
+        p = self.d["pending"]
+        if p:
+            if req.body["refund"]:
+                if p["uid"] in self.d["users"]:
+                    self.d["users"][p["uid"]]["balance"] += p["price"]
+                self.d["lanes"][p["lane"]]["stock"] += 1
+            else:
+                self.count_day(1, p["price"])
+            self.d["pending"] = None
+            self.st.save()
+            self.record(p["uid"], p["n"], p["price"], p["lane"], "refund" if req.body["refund"] else "ok")
+        return {"ok": True}
+
+    # ===== 更新 =====
+    def update_base(self):
+        base = self.cfg.get("update_url")
+        if not base:
+            raise ApiError("更新元がまだ設定されていません")
+        return base if base.endswith("/") else base + "/"
+
+    async def update_source(self, req, uid):
+        """更新元のGitHubを決め、GitHubに登録する鍵を返す"""
+        repo = str(req.body["repo"]).strip()
+        ok = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/"
+        a, _, b = repo.partition("/")
+        if not a or not b or "/" in b or len(repo) > 120 or [c for c in repo if c not in ok]:
+            raise ApiError("ユーザー名/リポジトリ名 の形で入れてください")
+        self.cfg["repo"] = repo
+        self.cfg["update_url"] = "https://raw.githubusercontent.com/%s/release/" % repo
+        setup_ap.save_config(self.cfg)
+        return {"key": self.cfg["update_key"]}
+
+    async def wifi_again(self, req, uid):
+        self.idle()
+
+        async def later():
+            await asyncio.sleep(1)
+            async with self.lock:
+                setup_ap.request_setup("")
+        asyncio.create_task(later())
+        return {"ok": True}
+
+    async def update_check(self, req, uid):
+        base = self.update_base()
+        try:
+            m = await updater.latest(base)
+            newer = updater.check(m, self.cfg["update_key"], self.ver["build"])
+        except updater.UpdateError as e:
+            raise ApiError(str(e))
+        except (OSError, asyncio.TimeoutError, EOFError) as e:
+            raise ApiError("GitHubにつながりません（%r）" % e)
+        self.upd["found"] = {"version": m["version"], "build": m["build"], "notes": m["notes"]} if newer else None
+        return {"found": self.upd["found"]}
+
+    async def update_apply(self, req, uid):
+        base = self.update_base()
+        self.idle()
+        if self.boot.is_trial:
+            raise ApiError("新しい版の動作確認中です。1分ほど待ってください", 409)
+        self.busy = "update"
+        self.upd = {"state": "work", "progress": 0, "found": self.upd["found"]}
+        self.jobs += 1
+        self.k.spawn("更新%d" % self.jobs, lambda: self.do_update(base))
+        return {"ok": True}
+
+    async def do_update(self, base):
+        async with self.lock:
+            self.busy = "update"
+            try:
+                m = await updater.latest(base)
+                if not updater.check(m, self.cfg["update_key"], self.ver["build"]):
+                    raise updater.UpdateError("もう最新です")
+
+                def progress(n):
+                    self.upd["progress"] = n
+                await updater.install(base, m, self.boot.spare(), progress)
+                self.boot.stage()
+                self.upd["state"] = "reboot"
+                self.k.log("info", "更新 %s を入れました。再起動します" % m["version"])
+                await asyncio.sleep(3)
+                machine.reset()
+            except (updater.UpdateError, OSError, asyncio.TimeoutError, EOFError, KeyError, TypeError) as e:
+                self.upd["state"] = "失敗: " + (str(e) or "通信エラー")
+                self.k.log("warn", "更新に失敗: %r" % e)
+            finally:
+                self.busy = ""
+
+    async def reboot(self, req, uid):
+        self.idle()
+
+        async def later():
+            await asyncio.sleep(1)
+            async with self.lock:
+                machine.reset()
+        asyncio.create_task(later())
+        return {"ok": True}
+
+    # ===== 常に動く仕事 =====
+    async def t_beat(self):
+        last = time.ticks_ms()
+        ms = 0
+        while True:
+            self.boot.beat()
+            t = time.ticks_ms()
+            ms += time.ticks_diff(t, last)
+            last = t
+            self.k.uptime = ms // 1000
+            await asyncio.sleep(2)
+
+    async def t_wifi(self):
+        wlan = self.wlan
+        wlan.active(True)
+        try:
+            wlan.config(pm=network.WLAN.PM_PERFORMANCE)
+        except Exception:
+            pass
+        shown = None
+        tries = 0
+        while True:
+            if wlan.isconnected():
+                tries = 0
+                ip = wlan.ifconfig()[0]
+                if ip != shown:
+                    shown = ip
+                    self.hw.led.on()
+                    self.k.log("info", "つながりました http://%s/" % ip)
+                await asyncio.sleep(3)
+                continue
+            self.hw.led.off()
+            shown = None
+            nets = [(self.cfg["wifi_ssid"], self.cfg["wifi_pass"], self.cfg.get("wifi_sec"))]
+            sp = self.cfg.get("spare")
+            if sp:
+                nets.append((sp["ssid"], sp["pass"], None))
+            ssid, pw, sec = nets[(tries // 2) % len(nets)]      # 2回ずつ交代で試す
+            tries += 1
+            self.wifi_state = ssid
+            if tries < 4 or tries % 10 == 0:
+                self.k.log("info", "Wi-Fi「%s」につないでいます（%d回目）" % (ssid, tries))
+            st = 0
+            try:
+                wlan.disconnect()
+                await asyncio.sleep(1)
+                if sec is None:
+                    wlan.connect(ssid, pw)
+                else:
+                    wlan.connect(ssid, pw, security=sec)
+                for n in range(40):
+                    if wlan.isconnected():
+                        break
+                    st = wlan.status()
+                    if st < 0 and n > 10:
+                        break
+                    await asyncio.sleep(0.5)
+            except OSError as e:
+                self.k.log("warn", "Wi-Fi: %r" % e)
+            if wlan.isconnected():
+                continue
+            if st == -3 and tries < 4:
+                self.k.log("warn", "Wi-Fi「%s」のパスワードがちがいます" % ssid)
+            if tries % 12 == 0 and not self.guest.up:       # 何度やってもだめなら、無線の部品を入れ直す
+                wlan.active(False)
+                await asyncio.sleep(2)
+                wlan.active(True)
+            await asyncio.sleep(min(30, 2 * tries))
+
+    async def t_memory(self):
+        """メモリを見張り、足りなくなったら人がいないときに再起動する"""
+        while True:
+            await asyncio.sleep(10)
+            gc.collect()
+            self.low_mem = self.low_mem + 1 if gc.mem_free() < 45_000 else 0
+            if self.low_mem == 1:
+                self.results.clear()
+                self.k.log("warn", "メモリが少なくなりました（残り%dKB）" % (gc.mem_free() // 1024))
+            if self.low_mem > 6 and not self.lock.locked() and not self.boot.is_trial:
+                async with self.lock:
+                    self.st.save()
+                    machine.reset()
+
+    async def t_clock(self):
+        import ntptime
+        while True:
+            wait = 60
+            if self.wlan.isconnected():
+                try:
+                    ntptime.settime()
+                    wait = 21600
+                except (OSError, OverflowError):
+                    pass
+            await asyncio.sleep(wait if self.wlan.isconnected() else 5)
+
+    async def t_health(self):
+        """20秒動けば正常。更新直後の版は、Wi-Fiにつながって画面を返せることも条件にする。"""
+        await asyncio.sleep(self.cfg.get("health_wait", 20))
+        if self.boot.is_trial:
+            for _ in range(36):
+                if self.wlan.isconnected() and await self.self_test():
+                    break
+                await asyncio.sleep(5)
+            else:
+                self.k.log("error", "新しい版が正しく動かないので、やり直します")
+                machine.reset()
+        self.boot.healthy()
+        self.k.log("info", "起動確認OK（%s）" % self.ver["version"])
+
+    async def self_test(self):
+        try:
+            n = []
+            await updater.fetch("http://127.0.0.1:%d/api/state" % self.port, n.append, 16384)
+            return "lanes" in json.loads(b"".join(n))
+        except Exception as e:
+            self.k.log("info", "自己確認: %r" % e)
+            return False
+
+    async def main(self):
+        if self.st.recovered:
+            self.k.log("warn", "保存データが壊れていたので、控えから戻しました")
+        if self.d["pending"]:
+            self.k.log("warn", "販売の途中で電源が切れたようです。管理画面で確認してください")
+        try:
+            os.remove("data/crash.log")
+            self.k.log("warn", "前回、エラーで再起動しました")
+        except OSError:
+            pass
+        self.k.spawn("見張り", self.t_beat)
+        await self.hw.center(self.d["servos"])
+        srv = await self.web.start(self.port)
+        self.k.spawn("Wi-Fi", self.t_wifi)
+        self.guest.on_up = self.guest_rebind
+        self.k.spawn("友達Wi-Fi", self.guest.run)
+        self.k.spawn("時計", self.t_clock)
+        self.k.spawn("メモリ", self.t_memory)
+        self.k.spawn("起動確認", self.t_health)
+        while True:
+            await asyncio.sleep(3600)
+            gc.collect()
+
+
+def bootsel_held():
+    """起動してすぐBOOTSELを3秒押し続けると、Wi-Fiの設定をやり直せる"""
+    try:
+        import rp2
+        for _ in range(30):
+            if not rp2.bootsel_button():
+                return False
+            time.sleep_ms(100)
+        return True
+    except (ImportError, AttributeError):
+        return False
+
+
+def run(boot, slot):
+    try:
+        network.country("JP")           # 日本のチャンネル12・13も使えるようにする
+        network.hostname("jihanki")
+    except Exception:
+        pass
+    cfg = setup_ap.needed()
+    if cfg is None:
+        for _ in range(20):             # 約2秒だけ、押されるのを待つ
+            if bootsel_held():
+                cfg = load_config()
+                break
+            time.sleep_ms(100)
+    if cfg is not None:
+        return setup_ap.run(boot, slot, cfg)
+    a = App(boot, slot)
+    asyncio.run(a.main())
