@@ -1,0 +1,45 @@
+diff --git a/ports/rp2/lwip_inc/lwipopts.h b/ports/rp2/lwip_inc/lwipopts.h
+index da45a57..e817fee 100644
+--- a/ports/rp2/lwip_inc/lwipopts.h
++++ b/ports/rp2/lwip_inc/lwipopts.h
+@@ -11,9 +11,27 @@
+ 
+ #define LWIP_RAND() rosc_random_u32()
+ 
++// 自販機OS: 同時につながる数と通信用メモリを増やす
++#define MEMP_NUM_TCP_PCB 16
++#define MEM_SIZE (16000)
++#define TCP_MSS (800)
++#define TCP_WND (8 * TCP_MSS)
++#define TCP_SND_BUF (8 * TCP_MSS)
++#define MEMP_NUM_TCP_SEG (48)
++
+ // Include common lwIP configuration.
+ #include "extmod/lwip-include/lwipopts_common.h"
+ 
+ extern uint32_t rosc_random_u32(void);
+ 
++// ネット中継 (jihanki-os)
++struct pbuf;
++struct netif;
++struct ip4_addr;
++int jihanki_ip4_input(struct pbuf *p, struct netif *in);
++struct netif *jihanki_route(const struct ip4_addr *src, const struct ip4_addr *dest);
++#define LWIP_HOOK_IP4_INPUT(p, in) jihanki_ip4_input(p, in)
++#define LWIP_HOOK_IP4_ROUTE_SRC(src, dest) jihanki_route(src, dest)
++#define PBUF_POOL_SIZE 32
++
+ #endif // MICROPY_INCLUDED_RP2_LWIP_LWIPOPTS_H
+diff --git a/ports/rp2/main.c b/ports/rp2/main.c
+index 1ffcabd..f4a9a0a 100644
+--- a/ports/rp2/main.c
++++ b/ports/rp2/main.c
+@@ -129,7 +129,7 @@ int main(int argc, char **argv) {
+     mp_hal_time_ns_set_from_rtc();
+ 
+     // Initialise stack extents and GC heap.
+-    mp_cstack_init_with_top(&__StackTop, &__StackTop - &__StackBottom);
++    mp_cstack_init_with_top(&__StackTop, &__StackTop - &__StackBottom - 3072);  // 割り込み中の通信のぶんを残す (jihanki-os)
+ 
+     #if MICROPY_HW_ENABLE_PSRAM
+     if (psram_size) {

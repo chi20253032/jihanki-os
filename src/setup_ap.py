@@ -7,6 +7,7 @@ import network
 
 import crypt
 import portal
+from kernel import reset
 from store import Store
 from web import ApiError, Server
 
@@ -27,7 +28,7 @@ def request_setup(note):
     """次の起動で設定モードに入る"""
     with open(REASK, "w") as f:
         f.write(note)
-    machine.reset()
+    reset("Wi-Fiの設定をやり直します")
 
 
 class Setup:
@@ -146,7 +147,7 @@ class Setup:
             if not self.ap.active():
                 self.start_ap()
             await asyncio.sleep(60)     # スマホがアドレスを読むまで待つ
-            machine.reset()
+            reset("Wi-Fiの設定が終わりました")
         except Exception as e:
             print("setup:", repr(e))
             self.status = {"state": "fail", "ip": "", "why": "fail"}

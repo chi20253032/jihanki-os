@@ -16,7 +16,7 @@ jobs:
       - name: テスト
         run: |
           sudo apt-get update -q && sudo apt-get install -y -q micropython
-          gcc -O1 -fsanitize=address,undefined firmware/napt/test_napt.c -o /tmp/nt && /tmp/nt
+          gcc -w -O1 -fsanitize=address,undefined firmware/relay/test_engine.c -o /tmp/nt && /tmp/nt
           python3 tools/make_ui.py && git diff --exit-code src/www/index.html
           python3 tests/run.py
       - name: 作って署名
@@ -25,6 +25,10 @@ jobs:
         run: python3 tools/release.py --build ${{ github.run_number }} --out /tmp/release
       - name: release ブランチへ
         run: |
+          mkdir -p /tmp/old
+          # 前の版も3つ残す（ダウンロード中に消えないように）
+          git fetch -q --depth 1 origin release && git archive FETCH_HEAD | tar -x -C /tmp/old || true
+          for d in $(ls /tmp/old | grep -E "^[0-9]+$" | sort -n | tail -3); do cp -rn "/tmp/old/$d" /tmp/release/; done
           cd /tmp/release
           git init -q -b release
           git config user.name "jihanki-bot"

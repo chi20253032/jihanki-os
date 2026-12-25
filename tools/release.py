@@ -16,6 +16,8 @@ def make_slot(out, build):
     for p in sorted((ROOT / "src").glob("*.py")):
         compile(p.read_text(encoding="utf-8"), str(p), "exec")   # 文法チェック
         shutil.copy(p, out / p.name)
+    for p in sorted((ROOT / "src").glob("*.mpy")):
+        shutil.copy(p, out / p.name)
     for p in sorted((ROOT / "src/www").glob("*.html")):
         (out / "www" / (p.name + ".gz")).write_bytes(gzip.compress(p.read_bytes(), 9, mtime=0))
     version = (ROOT / "VERSION").read_text().strip()

@@ -13,7 +13,7 @@ import setup_ap
 import updater
 from drivers import Hardware
 from guard import Guard
-from kernel import Kernel, append, now, today
+from kernel import BOOTS, Kernel, append, last_boot, now, reset, today
 from store import Store, load_config
 from web import ApiError, Server
 
@@ -226,6 +226,22 @@ class App:
         setup_ap.save_config(self.cfg)
         return {"ok": True}
 
+    def boots(self):
+        rows = []
+        try:
+            os.stat(BOOTS)
+            with open(BOOTS) as f:
+                for line in f:
+                    try:
+                        rows.append(json.loads(line))
+                    except ValueError:
+                        pass
+                    if len(rows) > 12:
+                        rows.pop(0)
+        except OSError:
+            pass
+        return rows
+
     def alerts(self):
         out = []
         if self.low_mem > 2:
@@ -330,7 +346,7 @@ class App:
         self.guest.allow(req.ip, True)
         self.open_session(req, uid)
         self.k.log("info", "友達: %s" % users[uid]["name"])
-        return {"me": self.me(uid), "net": bool(portal.napt and s["guest_net"])}
+        return {"me": self.me(uid), "net": bool(self.guest.relay.ok and s["guest_net"])}
 
     async def guest_admin(self, req, uid):
         self.idle()
@@ -615,12 +631,12 @@ class App:
             "settings": self.d["settings"], "pending": self.d["pending"],
             "users": [{"id": i, "name": u["name"], "balance": u["balance"], "admin": u["admin"], "guest": bool(u.get("guest")),
                        "used": u.get("used", 0), "left": self.guest_left(i, u.get("ip", "")) if u.get("guest") else None} for i, u in self.d["users"].items()],
-            "guest": {"up": self.guest.up, "error": self.guest.error, "ssid": portal.SSID, "relay": bool(portal.napt), "total": self.d["guest"]["total"],
-                      "traffic": portal.napt.stats() if portal.napt else None},
+            "guest": {"up": self.guest.up, "error": self.guest.error, "ssid": portal.SSID, "relay": self.guest.relay.ok, "old": portal.OLD_RELAY, "total": self.d["guest"]["total"],
+                      "traffic": self.guest.relay.stats()},
             "sys": {"mem_free": gc.mem_free(), "mem_used": gc.mem_alloc(), "disk_free": v[0] * v[3], "disk": v[0] * v[2],
                     "uptime": self.k.uptime, "rssi": rssi, "ip": self.wlan.ifconfig()[0], "temp": self.hw.temp(),
                     "slot": self.boot.slot, "note": self.boot.s["note"], "tasks": self.k.tasks, "clock": now()},
-            "events": self.k.events[-30:], "alerts": self.alerts(), "notices": self.notices, "blocked": self.guard.list(), "blocks": self.guard.count,
+            "events": self.k.events[-30:], "alerts": self.alerts(), "boots": self.boots(), "notices": self.notices, "blocked": self.guard.list(), "blocks": self.guard.count,
             "wifi": {"ssid": self.cfg.get("wifi_ssid", ""), "spare": (self.cfg.get("spare") or {}).get("ssid", ""), "now": self.wifi_state}, "version": self.ver, "update": self.upd,
             "repo": self.cfg.get("repo", ""), "can_update": bool(self.cfg.get("update_url")),
         }
@@ -862,7 +878,7 @@ class App:
                 self.upd["state"] = "reboot"
                 self.k.log("info", "更新 %s を入れました。再起動します" % m["version"])
                 await asyncio.sleep(3)
-                machine.reset()
+                reset("更新のため再起動しました")
             except (updater.UpdateError, OSError, asyncio.TimeoutError, EOFError, KeyError, TypeError) as e:
                 self.upd["state"] = "失敗: " + (str(e) or "通信エラー")
                 self.k.log("warn", "更新に失敗: %r" % e)
@@ -875,7 +891,7 @@ class App:
         async def later():
             await asyncio.sleep(1)
             async with self.lock:
-                machine.reset()
+                reset("管理画面から再起動しました")
         asyncio.create_task(later())
         return {"ok": True}
 
@@ -890,6 +906,12 @@ class App:
             last = t
             self.k.uptime = ms // 1000
             await asyncio.sleep(2)
+
+    async def t_relay(self):
+        """自販機が動いていることを中継に知らせる。遅れると中継のほうが休む"""
+        while True:
+            portal.netrelay.beat()
+            await asyncio.sleep_ms(100)
 
     async def t_wifi(self):
         wlan = self.wlan
@@ -960,7 +982,7 @@ class App:
             if self.low_mem > 6 and not self.lock.locked() and not self.boot.is_trial:
                 async with self.lock:
                     self.st.save()
-                    machine.reset()
+                    reset("メモリが足りなくなったので再起動しました")
 
     async def t_clock(self):
         import ntptime
@@ -984,9 +1006,13 @@ class App:
                 await asyncio.sleep(5)
             else:
                 self.k.log("error", "新しい版が正しく動かないので、やり直します")
-                machine.reset()
+                reset("新しい版が正しく動きませんでした")
         self.boot.healthy()
         self.k.log("info", "起動確認OK（%s）" % self.ver["version"])
+        await asyncio.sleep(600)
+        if self.d["guest"].get("bad"):          # 10分もったら、止まった回数を忘れる
+            self.d["guest"]["bad"] = 0
+            self.st.save()
 
     async def self_test(self):
         try:
@@ -1002,20 +1028,28 @@ class App:
             self.k.log("warn", "保存データが壊れていたので、控えから戻しました")
         if self.d["pending"]:
             self.k.log("warn", "販売の途中で電源が切れたようです。管理画面で確認してください")
+        self.k.spawn("見張り", self.t_beat)
+        fault = portal.netrelay.crashed() if portal.netrelay else None
+        bad, why = last_boot(fault)
+        f = self.boot.s
+        if not bad and not self.boot.is_trial and f["fails"]:
+            f["fails"] -= 1         # 電源の入れ直しや自分での再起動は、失敗に数えない
+            self.boot.save()
+        self.k.log("error" if bad else "info", why)
         try:
-            os.remove("data/crash.log")
-            self.k.log("warn", "前回、エラーで再起動しました")
+            append(BOOTS, json.dumps({"t": now(), "m": why, "v": self.ver["version"], "bad": bad}), 4096)
         except OSError:
             pass
-        self.k.spawn("見張り", self.t_beat)
-        if machine.reset_cause() == machine.PWRON_RESET and not self.boot.is_trial and self.boot.s["fails"]:
-            self.boot.s["fails"] -= 1       # 電源の入れ直しは、起動の失敗に数えない
-            self.boot.save()
-        why = {1: "電源が入りました", 3: "再起動しました"}.get(machine.reset_cause(), "起動しました")
-        if portal.napt and hasattr(portal.napt, "crashed") and portal.napt.crashed():
-            self.k.log("error", "致命的なエラーで止まったので、自動で再起動しました")
-        else:
-            self.k.log("warn", why)
+        g = self.d["guest"]
+        if bad and self.d["settings"]["guest_on"]:      # 前の版に戻る前に、まず友達Wi-Fiを疑う
+            g["bad"] = g.get("bad", 0) + 1
+            if g["bad"] >= 2:
+                g["bad"] = 0
+                self.d["settings"]["guest_on"] = False
+                self.notices.append({"t": now(), "m": "続けて止まったので、友達Wi-Fiを自動でオフにしました"})
+            self.st.save()
+        if portal.netrelay:
+            self.k.spawn("中継の合図", self.t_relay)
         await self.hw.center(self.d["servos"])
         srv = await self.web.start(self.port)
         self.k.spawn("Wi-Fi", self.t_wifi)

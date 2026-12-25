@@ -3,8 +3,11 @@ import asyncio
 import os
 import sys
 import time
+import machine
 
 LOG = "data/events.log"
+BOOTS = "data/boots.log"
+WHY = "data/why"
 JST = 9 * 3600
 
 
@@ -31,6 +34,43 @@ def append(path, line, limit=16_384):
         pass
     with open(path, "a") as f:
         f.write(line + "\n")
+
+
+def reset(why):
+    """理由を残してから再起動する"""
+    try:
+        with open(WHY, "w") as f:
+            f.write(why)
+    except OSError:
+        pass
+    machine.reset()
+
+
+def take(path):
+    """読んでから消す。無ければ空"""
+    try:
+        os.stat(path)
+        with open(path) as f:
+            s = f.read()
+        os.remove(path)
+        return s
+    except (OSError, UnicodeError):
+        return ""
+
+
+def last_boot(fault):
+    """前回止まった理由を調べる。(異常か, 説明)"""
+    why = take(WHY)
+    crash = take("data/crash.log").strip().split("\n")
+    if fault:
+        return True, "土台のエラーで止まりました（場所 %x、呼び出し元 %x、%x）" % tuple(fault)
+    if why:
+        return False, why
+    if crash[0]:
+        return True, "プログラムのエラーで止まりました: " + crash[-1][:120]
+    if machine.reset_cause() == machine.PWRON_RESET:
+        return False, "電源が入りました"
+    return True, "固まったので、見張り番が再起動しました"
 
 
 class Kernel:

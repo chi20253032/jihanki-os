@@ -1,8 +1,8 @@
-// gcc -Wall -fsanitize=address,undefined test_napt.c && ./a.out
+// gcc -Wall -fsanitize=address,undefined test_engine.c && ./a.out
 #include <stdio.h>
 #include <stdlib.h>
 #include <arpa/inet.h>
-#include "napt_core.h"
+#include "engine_core.h"
 static napt_t N;
 static int n;
 #define OK(c, m) do { if (!(c)) { printf("NG %s\n", m); exit(1); } n++; printf("OK %s\n", m); } while (0)

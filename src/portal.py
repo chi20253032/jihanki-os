@@ -2,16 +2,55 @@
 import asyncio
 import os
 import socket
+import time
 import network
 
 try:
-    import napt             # ネット中継つきの本体（firmware/）にだけ入っている
+    import netrelay         # 新しい土台（firmware/relay）にだけ入っている受け口
 except ImportError:
-    napt = None
+    netrelay = None
+try:
+    import relay_engine     # 中継の中身。Wi-Fi更新で届く
+except (ImportError, ValueError):
+    relay_engine = None
+try:
+    import napt as _old     # 2.0の最初の中継。混み合うと固まるので使わない
+    OLD_RELAY = True
+except ImportError:
+    OLD_RELAY = False
+
 
 SSID = "JIHANKI"
 IP = "192.168.4.1"
 LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"     # 見間違えやすい文字は使わない
+
+
+class Relay:
+    """ネット中継。土台とエンジンがそろったときだけ動く"""
+
+    def __init__(self):
+        self.ok = bool(netrelay and relay_engine)
+        self.buf = None
+
+    def start(self):
+        if self.ok:
+            netrelay.install(0)
+            self.buf = bytearray(relay_engine.size())
+            netrelay.install(relay_engine.begin(self.buf))
+
+    def stop(self):
+        if self.ok:
+            netrelay.install(0)
+            self.buf = None
+
+    def allow(self, ip, yes):
+        if self.buf and ip:
+            relay_engine.allow(bytes(int(x) for x in ip.split(".")), yes)
+
+    def stats(self):
+        if not self.buf:
+            return None
+        return list(relay_engine.stats(time.ticks_ms())) + list(netrelay.stats())
 
 
 def new_pass():
@@ -61,6 +100,7 @@ class Guest:
         self.key = ""
         self.error = ""
         self.on_up = None
+        self.relay = Relay()
 
     def clash(self):
         """家のWi-Fiが同じ番号（192.168.4〜7）だと使えない"""
@@ -68,22 +108,23 @@ class Guest:
         return p[:2] == ["192", "168"] and p[2] in ("4", "5", "6", "7")
 
     def allow(self, ip, yes):
-        if napt and self.up and self.s["guest_net"]:
-            napt.allow(ip, yes)
+        if self.up and (self.s["guest_net"] or not yes):
+            self.relay.allow(ip, yes)
 
     def reset(self):
-        if napt:
-            napt.clear()
+        if self.up:
+            self.relay.start()      # 作業場所を作り直すと、許可も通信も全部消える
 
     async def run(self):
         while True:
-            want = self.s["guest_on"] and self.wlan.isconnected()
-            self.error = "家のWi-Fiと番号が重なるので出せません" if want and self.clash() else ""
+            linked = self.wlan.isconnected()
+            want = self.s["guest_on"] and (linked or self.up)      # 家のWi-Fiが一瞬切れただけでは消さない
+            self.error = "家のWi-Fiと番号が重なるので出せません" if want and linked and self.clash() else ""
             if self.error:
                 want = False
             if self.up and (not want or self.key != self.s["guest_pass"]):
                 self.up = False
-                self.reset()
+                self.relay.stop()
                 self.ap.active(False)
                 self.log("info", "友達Wi-Fiを消しました")
                 await asyncio.sleep(1)
@@ -94,8 +135,12 @@ class Guest:
                 self.up = True
                 if self.on_up:
                     self.on_up()
-                if napt:
-                    napt.start()
+                self.relay.start()
                 asyncio.create_task(dns(IP, self.port, lambda: self.up))
                 self.log("info", "友達Wi-Fiを出しました")
+                if not netrelay:
+                    # 古い土台では、Pico自身の通信まで友達側へ向いてしまう。家のWi-Fiを入れ直すと直る
+                    self.wlan.active(False)
+                    await asyncio.sleep(1)
+                    self.wlan.active(True)
             await asyncio.sleep(1)

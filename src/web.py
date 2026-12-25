@@ -73,16 +73,30 @@ class Server:
             except Exception:
                 pass
 
+    @staticmethod
+    async def _head(r):
+        """見出しを読む。長すぎるものは最後まで読まずに断る"""
+        buf = b""
+        while True:
+            i = buf.find(b"\r\n\r\n")
+            if i >= 0:
+                return buf[:i], buf[i + 4:]
+            if len(buf) > 6144:
+                raise ValueError("見出しが長すぎます")
+            c = await r.read(1024)
+            if not c:
+                raise EOFError
+            buf += c
+
     async def _serve(self, r, w):
-        line = (await asyncio.wait_for(r.readline(), 5)).decode().split()
+        head, raw = await asyncio.wait_for(self._head(r), 8)
+        lines = head.decode().split("\r\n")
+        line = lines[0].split()
         if len(line) < 2:
             return
         req = Request(line[0], line[1])
-        for _ in range(60):
-            h = await asyncio.wait_for(r.readline(), 5)
-            if h in (b"\r\n", b"\n", b""):
-                break
-            k, _, v = h.decode().partition(":")
+        for h in lines[1:]:
+            k, _, v = h.partition(":")
             req.headers[k.strip().lower()] = v.strip()
         addr = w.get_extra_info("peername")
         req.ip = addr[0] if isinstance(addr, tuple) else ""
@@ -97,7 +111,9 @@ class Server:
         size = int(req.headers.get("content-length", "0"))
         if size < 0 or size > 4096 and not (size <= 60_000 and self.big and self.big(req)):
             return await self._json(w, 400, {"error": "送った内容が大きすぎます"})
-        raw = await asyncio.wait_for(r.readexactly(size), 20) if size else b""
+        if len(raw) < size:
+            raw += await asyncio.wait_for(r.readexactly(size - len(raw)), 20)
+        raw = raw[:size]
         if not req.path.startswith("/api/"):
             return await self._page(req, w)
         try:

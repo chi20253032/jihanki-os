@@ -1,5 +1,6 @@
 # 更新：GitHubに置いた新しい版を、使っていない側の置き場所に入れる
 import asyncio
+import gc
 import hashlib
 import json
 import os
@@ -36,6 +37,19 @@ def check(m, key, current):
     return m["build"] > current
 
 
+async def retry(fn):
+    """通信の失敗は、メモリを片付けて3回までやり直す"""
+    for n in range(3):
+        gc.collect()
+        try:
+            return await fn()
+        except (OSError, asyncio.TimeoutError, EOFError, MemoryError) as e:
+            print("更新の通信:", repr(e))
+            if n == 2:
+                raise OSError(e.args[0] if e.args else 0) if isinstance(e, MemoryError) else e
+            await asyncio.sleep(2 + 3 * n)
+
+
 async def fetch(url, sink, limit):
     """urlを読み、少しずつsinkに渡す"""
     scheme, _, rest = url.partition("://")
@@ -51,7 +65,9 @@ async def fetch(url, sink, limit):
         w.write(("GET /%s HTTP/1.1\r\nHost: %s\r\nUser-Agent: jihanki-os\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n" % (path, host)).encode())
         await asyncio.wait_for(w.drain(), 15)
         line = (await asyncio.wait_for(r.readline(), 15)).split()
-        status = int(line[1]) if len(line) > 1 else 0
+        if len(line) < 2:
+            raise OSError(104)          # 返事の前に切れた。やり直す
+        status = int(line[1])
         size = None
         while True:
             h = await asyncio.wait_for(r.readline(), 10)
@@ -68,7 +84,7 @@ async def fetch(url, sink, limit):
         while got < size:
             b = await asyncio.wait_for(r.read(min(1024, size - got)), 15)
             if not b:
-                raise UpdateError("途中で通信が切れました")
+                raise OSError(104)      # 途中で切れた。やり直す
             got += len(b)
             sink(b)
     finally:
@@ -80,8 +96,11 @@ async def fetch(url, sink, limit):
 
 
 async def latest(base):
-    parts = []
-    await fetch(base + "manifest.json", parts.append, 8192)
+    async def go():
+        parts = []
+        await fetch(base + "manifest.json", parts.append, 8192)
+        return parts
+    parts = await retry(go)
     try:
         return json.loads(b"".join(parts))
     except ValueError:
@@ -130,8 +149,10 @@ async def install(base, m, slot, progress):
                 os.mkdir(slot + "/" + f["path"].split("/")[0])
             except OSError:
                 pass
-        with open(path, "wb") as out:
-            await fetch("%s%d/%s" % (base, m["build"], f["path"]), out.write, f["size"])
+        async def go():
+            with open(path, "wb") as out:
+                await fetch("%s%d/%s" % (base, m["build"], f["path"]), out.write, f["size"])
+        await retry(go)
         if file_sha(path) != f["sha256"]:       # フラッシュから読み直して確認
             raise UpdateError("ファイルが壊れています: " + f["path"])
         done += f["size"]

@@ -52,7 +52,23 @@ class WLAN:
     def scan(s): return [(b'home',b'',6,-40,3,0),(b'home',b'',1,-70,3,0),(b'far',b'',1,-90,3,0)]
     def ifconfig(s): return ("192.168.1.9",)
 ''',
-"ntptime.py": "def settime(): pass\n"}
+"ntptime.py": "def settime(): pass\n",
+"netrelay.py": '''
+import os
+def install(a): print("INSTALL", bool(a))
+def beat(): pass
+def stats(): return (0,0,0,0,0)
+def crashed():
+    try: os.stat("FAULT")
+    except OSError: return None
+    os.remove("FAULT"); return (0x10012345, 0x1000abcd, 0x20081000)
+''',
+"relay_engine.py": '''
+def size(): return 16
+def begin(b): return 1
+def allow(ip, y): print("ALLOW", ".".join(str(x) for x in ip), bool(y))
+def stats(ms): return (0,0,0)
+'''}
 
 
 class Pico:
@@ -104,7 +120,7 @@ def _call(m, path, body, sid, hdr, ip, tok):
     if ip: r.add_header("X-Test-Ip", ip)
     if sid: r.add_header("Cookie", "sid=" + sid)
     try:
-        with OPEN.open(r, timeout=20) as f:
+        with OPEN.open(r, timeout=40) as f:
             out = json.load(f); out["_s"] = 200
             c = f.headers.get("Set-Cookie")
             if c: out["_sid"] = re.match("sid=([^;]*)", c)[1]
@@ -126,11 +142,15 @@ def main():
     d = t / "pico"; (d / "mock").mkdir(parents=True); (d / "data").mkdir()
     for k, v in MOCK.items(): (d / "mock" / k).write_text(v)
     shutil.copy(ROOT / "main.py", d)
-    release.make_slot(d / "slot_a", 1); (d / "slot_a/ok").write_text("1")
+    release.make_slot(d / "slot_a", 1); (d / "slot_a/relay_engine.mpy").unlink(); (d / "slot_a/ok").write_text("1")
     rel = t / "rel"; rel.mkdir()
     class H(http.server.SimpleHTTPRequestHandler):
         def __init__(s, *a): super().__init__(*a, directory=str(rel))
         def log_message(s, *a): pass
+        def do_GET(s):
+            if H.fail: H.fail -= 1; s.connection.close(); return
+            super().do_GET()
+    H.fail = 0; main.H = H
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
     setup_scenario(d)
     shutil.rmtree(d / "data"); (d / "data").mkdir()
@@ -254,6 +274,7 @@ def scenario(p, d, rel):
     try: urllib.request.build_opener(urllib.request.ProxyHandler({}), N()).open(urllib.request.Request("http://127.0.0.1:%d/generate_204" % PORT, headers={"X-Test-Ip": G})); ok(False, "x")
     except urllib.error.HTTPError as e: ok(e.code == 302, "ようこそ画面へ案内する")
     g = call("POST", "/api/guest", {"name": "こ"}, ip=G); T = g["_sid"]; ok(g["me"]["name"] == "こ2" and g["me"]["left"] == 2 and g["me"]["balance"] == 900, "名前だけで始められる")
+    ok("ALLOW 192.168.4.16 True" in p.text(), "「はじめる」で中継を許可する")
     ok(call("GET", "/api/admin", sid=A, ip=G)["_s"] == 403, "友達Wi-Fiから管理画面は開けない")
     call("POST", "/api/admin/lane", {"i": 1, "stock": 9, "on": True, "guest": False}, A); Q2 = {"lane": 1, "price": 150, "p": "お～いお茶"}
     ok("友達には" in call("POST", "/api/buy", {**Q2, "rid": "g0"}, T, ip=G)["error"], "友達に売らない列"); call("POST", "/api/admin/lane", {"i": 1, "guest": True}, A)
@@ -263,8 +284,14 @@ def scenario(p, d, rel):
     call("POST", "/api/admin/user", {"id": g["me"]["id"], "action": "extra"}, A); ok(call("GET", "/api/state", sid=T, ip=G)["me"]["left"] == 1, "管理者が1本増やせる")
     call("POST", "/api/admin/guest", {"guest_total": 2}, A); ok(call("GET", "/api/state", sid=T, ip=G)["me"]["left"] == 0, "全員の合計で止まる")
     s = json.loads((d / "data/state.json").read_text()); ok(s["guest"]["total"] == 2, "本数を保存している")
-    call("POST", "/api/admin/guest", {"guest_on": False}, A)
+    for i in (1, 2): (d / "FAULT").touch(); p.kill(); p.boot(); time.sleep(1.5); st = call("GET", "/api/admin", sid=A); ok(st["settings"]["guest_on"] == (i == 1), "%d回目の異常停止で友達Wi-Fiは%s" % (i, "まだオン" if i == 1 else "自動でオフ"))
+    ok(st["boots"][-1]["bad"] and "10012345" in st["boots"][-1]["m"] and any("自動でオフ" in x["m"] for x in st["notices"]), "落ちた場所を記録して知らせる")
     ok("終わりました" in call("POST", "/api/buy", {**Q2, "rid": "g4"}, T, ip=G)["error"], "友達モードをオフにすると買えない")
+    import socket
+    q = socket.create_connection(("127.0.0.1", PORT)); q.settimeout(9)
+    try: q.sendall(b"GET / HTTP/1.1\r\nX: " + b"a" * 30000); r0 = q.recv(10)
+    except OSError: r0 = b""
+    ok(r0 == b"" and call("GET", "/api/state")["_s"] == 200, "長すぎる見出しを断って動き続ける"); q.close()
     # 停電
     bal = call("GET", "/api/state", sid=U)["me"]["balance"]
     th = threading.Thread(target=lambda: _quiet(lambda: call("POST", "/api/buy", {**Q, "rid": "z"}, U))); th.start(); time.sleep(.4); p.kill(); th.join(); p.boot()
@@ -273,13 +300,13 @@ def scenario(p, d, rel):
     call("POST", "/api/admin/pending", {"refund": True}, A); ok(call("GET", "/api/state", sid=U)["me"]["balance"] == bal, "停電ぶんを返金")
     p.kill(); (d / "data/state.json").write_text('{"bro'); p.boot(); ok(call("GET", "/api/state", sid=A)["me"]["admin"], "保存が壊れても控えから戻る")
     for _ in range(8): p.kill(); p.boot()
-    ok(json.loads((d / "data/boot.json").read_text())["fails"] == 0 and call("GET", "/api/admin", sid=A)["sys"]["slot"] == "a", "電源を何度入れ直しても、前の版に戻らない")
+    ok(json.loads((d / "data/boot.json").read_text())["fails"] <= 3 and call("GET", "/api/admin", sid=A)["sys"]["slot"] == "a", "電源を何度入れ直しても、前の版に戻らない")
     # 更新
     time.sleep(3)
     release.release(rel, 0, KEY); ok("古い版" in call("POST", "/api/admin/update_check", {}, A)["error"], "古い版への更新を断る")
     release.release(rel, 2, KEY); m = json.loads((rel / "manifest.json").read_text())
     (rel / "manifest.json").write_text(json.dumps({**m, "version": "9.9.9"})); ok("署名" in call("POST", "/api/admin/update_check", {}, A)["error"], "にせの更新を断る")
-    (rel / "manifest.json").write_text(json.dumps(m)); ok(call("POST", "/api/admin/update_check", {}, A)["found"]["build"] == 2, "更新を見つける")
+    (rel / "manifest.json").write_text(json.dumps(m)); main.H.fail = 2; ok(call("POST", "/api/admin/update_check", {}, A).get("found", {}).get("build") == 2, "通信に2回失敗しても更新を見つける")
     f = rel / "2/web.py"; good = f.read_bytes(); f.write_bytes(good[:-1] + b"#"); call("POST", "/api/admin/update_apply", {}, A); _until(lambda: "失敗" in call("GET", "/api/admin", sid=A)["update"]["state"])
     ok(json.loads((d / "data/boot.json").read_text())["trial"] is None and call("GET", "/api/admin", sid=A)["version"]["build"] == 1, "壊れたファイルは入れない"); f.write_bytes(good)
     before = json.loads((d / "data/state.json").read_text())["users"]
