@@ -1,0 +1,61 @@
+diff --git a/src/cyw43_ctrl.c b/src/cyw43_ctrl.c
+index 8cfcc77..05134c9 100644
+--- a/src/cyw43_ctrl.c
++++ b/src/cyw43_ctrl.c
+@@ -237,6 +237,10 @@ static void cyw43_poll_func(void) {
+         cyw43_ll_process_packets(&self->cyw43_ll);
+     }
+ 
++    // 中継の順番待ちを送る (jihanki-os)
++    extern void jihanki_drain(void);
++    jihanki_drain();
++
+     if (self->pend_disassoc) {
+         self->pend_disassoc = false;
+         cyw43_ll_ioctl(&self->cyw43_ll, CYW43_IOCTL_SET_DISASSOC, 0, NULL, CYW43_ITF_STA);
+diff --git a/src/cyw43_ll.c b/src/cyw43_ll.c
+index dc58df1..85b00b8 100644
+--- a/src/cyw43_ll.c
++++ b/src/cyw43_ll.c
+@@ -792,9 +792,29 @@ struct sdpcm_bdc_header_t {
+     uint8_t data_offset;
+ };
+ 
++// 待たずに送れるか (jihanki-os)
++bool cyw43_ll_can_send(cyw43_ll_t *self_in) {
++    cyw43_int_t *self = CYW_INT_FROM_LL(self_in);
++    return !self->wlan_flow_control && self->wwd_sdpcm_last_bus_data_credit != self->wwd_sdpcm_packet_transmit_sequence_number;
++}
++
+ int cyw43_ll_send_ethernet(cyw43_ll_t *self_in, int itf, size_t len, const void *buf, bool is_pbuf) {
+     cyw43_int_t *self = CYW_INT_FROM_LL(self_in);
+ 
++    // 送信待ちの間に受信すると spid_buf が上書きされるので、待ってから中身を入れる (jihanki-os)
++    for (uint32_t t0 = cyw43_hal_ticks_us(); !cyw43_ll_can_send(self_in);) {
++        size_t n;
++        uint8_t *b;
++        cyw43_ll_bus_sleep((void *)self, false);
++        if (cyw43_ll_sdpcm_poll_device(self, &n, &b) == ASYNCEVENT_HEADER) {
++            cyw43_cb_process_async_event(self, cyw43_ll_parse_async_event(n, b));
++        }
++        if (cyw43_hal_ticks_us() - t0 > 300000) {
++            return -CYW43_ETIMEDOUT;
++        }
++        CYW43_SDPCM_SEND_COMMON_WAIT;
++    }
++
+     if (SDPCM_HEADER_LEN + 2 + sizeof(struct sdpcm_bdc_header_t) + len > sizeof(self->spid_buf)) {
+         return CYW43_FAIL_FAST_CHECK(-CYW43_EINVAL);
+     }
+diff --git a/src/cyw43_ll.h b/src/cyw43_ll.h
+index fe7c68f..49727a5 100644
+--- a/src/cyw43_ll.h
++++ b/src/cyw43_ll.h
+@@ -274,6 +274,7 @@ int cyw43_ll_bus_init(cyw43_ll_t *self, const uint8_t *mac);
+ void cyw43_ll_bus_sleep(cyw43_ll_t *self, bool can_sleep);
+ void cyw43_ll_process_packets(cyw43_ll_t *self);
+ int cyw43_ll_ioctl(cyw43_ll_t *self, uint32_t cmd, size_t len, uint8_t *buf, uint32_t iface);
++bool cyw43_ll_can_send(cyw43_ll_t *self);
+ int cyw43_ll_send_ethernet(cyw43_ll_t *self, int itf, size_t len, const void *buf, bool is_pbuf);
+ 
+ int cyw43_ll_wifi_on(cyw43_ll_t *self, uint32_t country);

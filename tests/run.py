@@ -9,6 +9,7 @@ PORT = 8310
 MOCK = {
 "machine.py": '''
 import sys, os
+def reset_cause(): return 1
 def reset(): print("RESET"); sys.exit(42)
 class Timer:
     def __init__(s,**k): pass

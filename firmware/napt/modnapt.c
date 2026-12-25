@@ -6,10 +6,44 @@
 #include "lwip/pbuf.h"
 #include "lwip/sys.h"
 #include "lib/cyw43-driver/src/cyw43.h"
+#include "hardware/watchdog.h"
 #include "napt_core.h"
 
 static napt_t N;
 static volatile bool on;
+
+// 送る順番待ち。無線の部品が受け取れるときだけ送り、受信の途中で待たされないようにする
+#define QN 24
+static struct { struct pbuf *p; struct netif *o; uint32_t to; } Q[QN];
+static uint8_t qh, qn;
+static bool draining;
+
+void jihanki_drain(void) {
+    if (draining) return;
+    draining = true;
+    while (qn && cyw43_ll_can_send(&cyw43_state.cyw43_ll)) {
+        struct pbuf *p = Q[qh].p;
+        struct netif *o = Q[qh].o;
+        ip4_addr_t to = { Q[qh].to };
+        qh = (qh + 1) % QN;
+        qn--;
+        if (netif_is_up(o) && netif_is_link_up(o)) o->output(o, p, &to);
+        pbuf_free(p);
+    }
+    draining = false;
+}
+
+static void q_clear(void) {
+    while (qn) { pbuf_free(Q[qh].p); qh = (qh + 1) % QN; qn--; }
+}
+
+// 致命的なエラーで固まったら、印を残して再起動する
+#define MARK 0x4a494841
+void isr_hardfault(void) {
+    watchdog_hw->scratch[0] = MARK;
+    watchdog_reboot(0, 0, 10);
+    for (;;) { }
+}
 
 int jihanki_ip4_input(struct pbuf *p, struct netif *in) {
     struct netif *sta = &cyw43_state.netif[CYW43_ITF_STA], *ap = &cyw43_state.netif[CYW43_ITF_AP];
@@ -27,10 +61,15 @@ int jihanki_ip4_input(struct pbuf *p, struct netif *in) {
         uint16_t len = ip[2] << 8 | ip[3];
         if (len <= p->tot_len) {
             pbuf_realloc(p, len);           // イーサネットの詰め物を外す
-            ip4_addr_t to;
-            memcpy(&to.addr, ip + 16, 4);
-            struct netif *o = in == ap ? sta : ap;
-            o->output(o, p, &to);
+            if (qn < QN) {
+                int k = (qh + qn++) % QN;
+                Q[k].p = p;
+                Q[k].o = in == ap ? sta : ap;
+                memcpy(&Q[k].to, ip + 16, 4);
+                jihanki_drain();
+                return 1;
+            }
+            N.drops++;
         }
     }
     pbuf_free(p);
@@ -39,6 +78,7 @@ int jihanki_ip4_input(struct pbuf *p, struct netif *in) {
 
 static mp_obj_t napt_start(void) {
     MICROPY_PY_LWIP_ENTER
+    q_clear();
     memset(&N, 0, sizeof N);
     on = true;
     MICROPY_PY_LWIP_EXIT
@@ -73,7 +113,15 @@ static mp_obj_t napt_stats(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(napt_stats_obj, napt_stats);
 
+static mp_obj_t napt_crashed(void) {       // 前回、致命的なエラーで再起動したか
+    bool y = watchdog_hw->scratch[0] == MARK;
+    watchdog_hw->scratch[0] = 0;
+    return mp_obj_new_bool(y);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(napt_crashed_obj, napt_crashed);
+
 static const mp_rom_map_elem_t tbl[] = {
+    { MP_ROM_QSTR(MP_QSTR_crashed), MP_ROM_PTR(&napt_crashed_obj) },
     { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_napt) },
     { MP_ROM_QSTR(MP_QSTR_start), MP_ROM_PTR(&napt_start_obj) },
     { MP_ROM_QSTR(MP_QSTR_clear), MP_ROM_PTR(&napt_clear_obj) },

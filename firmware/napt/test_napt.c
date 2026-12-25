@@ -38,6 +38,7 @@ int main(void) {
     const char *H[] = { "192.168.0.1", "192.168.0.20", "10.0.0.1", "172.16.5.5", "169.254.1.1", "127.0.0.1", "192.168.1.1", "100.64.0.1" };
     for (int i = 0; i < 8; i++) if (OUT(6, C, 5000, H[i], 80, 2, 0, 8) != NAPT_DROP) { printf("NG %s\n", H[i]); return 1; }
     OK(1, "家の機器とルーターには届かない(8種類)");
+    OK(OUT(6, C, 5000, S, 80, 2, 0, 8) == NAPT_LOCAL && OUT(6, C, 5000, S, 22, 2, 0, 8) == NAPT_DROP, "自販機の家側の住所は、画面だけ開ける");
     N.sta = A("203.0.113.9"); OK(OUT(6, C, 5000, "203.0.113.50", 80, 2, 0, 8) == NAPT_DROP, "家が特別な住所でも届かない"); N.sta = A(S);
     mk(b, 17, C, 1, W, 2, 0, 20); n_wr(b + 6, 0x2000); OK(napt_out(&N, b, 48, 9) == NAPT_DROP, "分割された通信は捨てる");
     for (int l = 0; l < 40; l++) { mk(b, 6, C, 1, W, 2, 2, 0); uint8_t *x = malloc(l + 1); memcpy(x, b, l); napt_out(&N, x, l, 9); napt_in(&N, x, l, 9); free(x); }

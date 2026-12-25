@@ -1005,6 +1005,11 @@ class App:
         except OSError:
             pass
         self.k.spawn("見張り", self.t_beat)
+        why = {1: "電源が入りました", 3: "再起動しました"}.get(machine.reset_cause(), "起動しました")
+        if portal.napt and hasattr(portal.napt, "crashed") and portal.napt.crashed():
+            self.k.log("error", "致命的なエラーで止まったので、自動で再起動しました")
+        else:
+            self.k.log("warn", why)
         await self.hw.center(self.d["servos"])
         srv = await self.web.start(self.port)
         self.k.spawn("Wi-Fi", self.t_wifi)

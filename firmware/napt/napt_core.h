@@ -119,6 +119,10 @@ static int napt_out(napt_t *N, uint8_t *p, int have, uint32_t now) {
         int pr = ok && N->dns ? n_parse(p, have, &l4, &ck, &sp, &dp) : 0;
         if (pr != 17 || n_rd(dp) != 53) return NAPT_LOCAL;
         fl = 1; to = N->dns;                            // 許可した友達の名前調べは本物のDNSへ
+    } else if (dst == N->sta && dst) {                  // 自販機の「家のWi-Fi側の住所」を開いた。画面だけ通す
+        if (n_parse(p, have, &l4, &ck, &sp, &dp) == 6 && n_rd(dp) == 80) return NAPT_LOCAL;
+        N->drops++;
+        return NAPT_DROP;
     } else {
         if (dst == 0 || dst == 0xffffffffu || (p[16] & 0xf0) == 224 || (dst & 0x00ffffffu) == (N->ap & 0x00ffffffu)) return NAPT_LOCAL;
         if (!ok || n_private(N, dst)) { N->drops++; return NAPT_DROP; }
