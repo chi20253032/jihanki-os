@@ -480,6 +480,9 @@ class App:
         out = []
         for i, lane in enumerate(self.d["lanes"]):
             p = self.d["products"].get(lane["p"])
+            if p and self.d["settings"]["free"]:
+                p = dict(p)
+                p["price"] = 0
             out.append({"i": i, "p": p, "stock": lane["stock"], "on": lane["on"],
                         "ok": self.sellable(i) and not (isg and not lane.get("guest", True))})
         return {"name": self.d["settings"]["name"], "busy": self.busy, "lanes": out, "me": self.me(uid),
@@ -516,7 +519,7 @@ class App:
             p = self.d["products"].get(lane["p"])
             if not self.sellable(i) or not p:
                 raise ApiError("売り切れです", 409)
-            price, pname = p["price"], p["name"]
+            price, pname = 0 if self.d["settings"]["free"] else p["price"], p["name"]
             if req.body.get("price") != price or req.body.get("p") != pname:
                 raise ApiError("商品が変わりました。もう一度選んでください", 409)
             isg = u.get("guest")
@@ -771,7 +774,7 @@ class App:
             s["name"] = text(b["name"], 16, "自販機の名前")
         if "welcome" in b:
             s["welcome"] = number(b["welcome"], 0, 9999, "はじめのポイント")
-        for k in ("reg_open", "sensor"):
+        for k in ("reg_open", "sensor", "free"):
             if k in b:
                 s[k] = bool(b[k])
         self.st.save()

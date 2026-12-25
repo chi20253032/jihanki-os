@@ -196,6 +196,11 @@ def scenario(p, d, rel):
     call("POST", "/api/admin/servo", {"n": 2, "size": "S"}, A); ok(call("POST", "/api/admin/lane", {"i": 4, "p": new["id"], "stock": 2}, A)["_s"] == 200, "列を小にすると入る")
     ok(call("POST", "/api/admin/product_delete", {"id": new["id"]}, A)["_s"] == 409, "使用中の商品は消せない")
     ok(call("POST", "/api/admin/product", {"name": "x", "price": -5, "size": "S", "temp": "hot", "liquid": "#112233", "label": "#112233", "cap": "#112233"}, A)["_s"] == 400, "おかしい値段を断る")
+    # 無料
+    call("POST", "/api/admin/user", {"id": uid, "action": "points", "n": 5}, A); ok(call("GET", "/api/state")["lanes"][1]["p"]["price"] == 0, "はじめは全商品無料")
+    fr = call("POST", "/api/buy", {"lane": 1, "price": 0, "p": "お～いお茶", "rid": "fr"}, U); ok(fr["ok"] and fr["balance"] == 5, "無料ならポイントが減らない")
+    call("POST", "/api/admin/user", {"id": uid, "action": "points", "n": -5}, A); call("POST", "/api/admin/lane", {"i": 1, "stock": 3}, A)
+    call("POST", "/api/admin/settings", {"free": False}, A); ok(call("GET", "/api/state")["lanes"][1]["p"]["price"] == 150, "無料をやめると元の値段に戻る")
     # 購入
     P = {"lane": 0, "price": 150, "p": "ONICHA コーン茶"}
     ok("足りません" in call("POST", "/api/buy", {**P, "rid": "r0"}, U)["error"], "残高不足")

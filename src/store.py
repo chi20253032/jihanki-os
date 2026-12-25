@@ -8,7 +8,7 @@ FILE = "data/state.json"
 DEFAULT = {
     "schema": 1,
     "settings": {"name": "おうち自販機", "reg_open": True, "sensor": False, "welcome": 0,
-                 "guest_on": False, "guest_pass": "", "guest_points": 300, "guest_limit": 2, "guest_total": 10, "guest_net": True},
+                 "guest_on": False, "guest_pass": "", "guest_points": 300, "guest_limit": 2, "guest_total": 10, "guest_net": True, "free": True},
     "products": {
         "1": {"name": "ONICHA コーン茶", "price": 150, "size": "L", "temp": "cold", "liquid": "#d79a2b", "label": "#f2c230", "cap": "#3a2a1c"},
         "2": {"name": "お～いお茶", "price": 150, "size": "L", "temp": "cold", "liquid": "#a9b83e", "label": "#1f7a45", "cap": "#f4f6f2"},
