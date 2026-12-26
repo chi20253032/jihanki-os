@@ -50,6 +50,21 @@ async def retry(fn):
             await asyncio.sleep(2 + 3 * n)
 
 
+served = [b""]              # 最後に話したサーバーの時刻
+
+
+def http_time(h):
+    """b"date: sat, 26 dec 2026 03:36:00 gmt" を (年,月,日,曜日,時,分,秒,0) に。読めなければ None"""
+    try:
+        p = h.decode().split()
+        m = "janfebmaraprmayjunjulaugsepoctnovdec".index(p[3]) // 3 + 1
+        t = [int(x) for x in p[5].split(":")]
+        d, y = int(p[2]), int(p[4])
+        return (y, m, d, 0, t[0], t[1], t[2], 0) if y >= 2026 and p[6] == "gmt" else None
+    except (ValueError, IndexError, UnicodeError):
+        return None
+
+
 async def fetch(url, sink, limit):
     """urlを読み、少しずつsinkに渡す"""
     scheme, _, rest = url.partition("://")
@@ -74,6 +89,8 @@ async def fetch(url, sink, limit):
             if h in (b"\r\n", b""):
                 break
             h = h.lower()
+            if h.startswith(b"date:"):
+                served[0] = h
             if h.startswith(b"content-length:"):
                 size = int(h.split(b":")[1])
         if status != 200:

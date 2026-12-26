@@ -1030,15 +1030,38 @@ class App:
 
     async def t_clock(self):
         import ntptime
+        hosts = ("ntp.nict.jp", "time.google.com", "pool.ntp.org")
+        n = 0
         while True:
-            wait = 60
+            wait = 5
             if self.wlan.isconnected():
+                ntptime.host = hosts[n % 3]
+                n += 1
                 try:
                     ntptime.settime()
+                    n = 0
                     wait = 21600
                 except (OSError, OverflowError):
-                    pass
-            await asyncio.sleep(wait if self.wlan.isconnected() else 5)
+                    wait = 10 if n < 12 else 60
+                    if n % 6 == 3 and not now() and await self.web_time():
+                        wait = 600
+            await asyncio.sleep(wait)
+
+    async def web_time(self):
+        """時刻サーバーに届かないとき、更新サーバーの返事に付いている時刻を使う"""
+        url = self.cfg.get("update_url")
+        if not url:
+            return False
+        try:
+            await updater.latest(url)
+        except (updater.UpdateError, OSError, asyncio.TimeoutError, EOFError):
+            pass
+        t = updater.http_time(updater.served[0])
+        if not t:
+            return False
+        machine.RTC().datetime(t)
+        self.k.log("info", "更新サーバーの時刻で時計を合わせました")
+        return True
 
     async def t_health(self):
         """20秒動けば正常。更新直後の版は、Wi-Fiにつながって画面を返せることも条件にする。"""
