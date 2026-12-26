@@ -241,7 +241,7 @@ class App:
             raise ApiError("控えのファイルではないか、壊れています")
         for k in ("products", "lanes", "servos", "users", "next_id", "days"):
             self.d[k] = d[k]
-        for k in ("lane_days", "seed", "asks"):
+        for k in ("lane_days", "seed", "asks", "jams"):
             if k in d:
                 self.d[k] = d[k]
         arms(self.d)
@@ -674,8 +674,13 @@ class App:
                         "ok": self.sellable(i) and not (isg and not lane.get("guest", True))})
         return {"name": self.d["settings"]["name"], "nap": self.nap, "theme": self.d["settings"]["theme"], "busy": self.busy or ("refill" if self.refill else ""), "going": self.going, "boot": self.boot_id, "lanes": out, "me": self.me(uid),
                 "version": self.ver["version"], "token": self.token, "reg": self.d["settings"]["reg_open"],
-                "known": known, "guest": req.guest, "limit": self.d["settings"]["guest_limit"],
+                "stuck": self.stuck_lane(uid), "known": known, "guest": req.guest, "limit": self.d["settings"]["guest_limit"],
                 "first": not any(u["admin"] for u in self.d["users"].values())}
+
+    def stuck_lane(self, uid):
+        x = self.apps.on.get("unjam") if self.apps else None
+        r = x.recent(uid) if x and uid else None
+        return {"i": r[0], "n": r[2]} if r else None
 
     async def result(self, req, uid):
         r = self.results.get(uid + ":" + req.query.get("rid", ""))
@@ -770,6 +775,7 @@ class App:
                     self.count_day(1, price)
                     self.count_user(u, pname)
                     self.apps.event("sold", i)
+                    self.apps.event("event_who", uid, i)
                     r = {"ok": True, "msg": pname + "が出ました", "balance": u["balance"]}
                 else:
                     u["balance"] += price
@@ -1011,6 +1017,8 @@ class App:
         for k in ("reg_open", "sensor"):
             if k in b:
                 s[k] = bool(b[k])
+        if "shake" in b:
+            s["shake"] = number(b["shake"], 4, 20, "揺らす角度")
         if "theme" in b:
             if b["theme"] not in ("auto", "off", "spring", "summer", "autumn", "winter", "halloween", "xmas", "newyear"):
                 raise ApiError("そのテーマはありません")

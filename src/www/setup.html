@@ -76,6 +76,7 @@ dialog{border:1px solid var(--line);border-radius:28px;padding:0;width:min(440px
 .prof{display:flex;align-items:center;gap:16px}.prof .btn{margin-top:10px}.pick{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin:14px 0}.pick button{min-height:46px;border-radius:14px;border:1px solid var(--line);background:rgba(120,140,220,.18);font-size:25px;padding:0}.pick.c{grid-template-columns:repeat(8,1fr)}.pick.c button{min-height:36px;border-radius:50%;aspect-ratio:1}
 .subs{display:flex;justify-content:center;gap:8px;margin-top:10px;min-height:44px}.subs button{min-height:44px;border-radius:22px;padding:0 16px;font-size:14px;font-weight:700}.subs [aria-pressed=true]{background:#fff;color:#0b1030}
 button.warn{display:block;width:100%;text-align:left;color:inherit}
+@media print{#poster section{width:56mm;height:56mm;margin:0 auto 6mm;outline:.2mm dashed #888}#poster section .qr{width:56mm;margin:0;border-radius:0}}
 
 #gate{position:relative;z-index:1;min-height:100dvh;max-width:480px;margin:auto;display:flex;flex-direction:column;justify-content:flex-end;gap:12px;padding:calc(20px + env(safe-area-inset-top,0px)) 14px calc(20px + env(safe-area-inset-bottom,0px))}
 #gate .sky{flex:1;min-height:30vh;pointer-events:none}#gate .card{border-radius:30px;padding:24px}#gate .card.go{animation:rise .6s cubic-bezier(.2,1.2,.4,1)}

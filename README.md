@@ -5,6 +5,7 @@ Raspberry Pi Pico 2 W / WH で動く、ペットボトル自販機のOS。
 - `ui/` … 画面の部品。`python3 tools/make_ui.py` で `src/www/` の3つの画面（自販機、友達のログイン、最初の設定）になる
 - `main.py` … 起動と切り戻し（更新では変わらない）
 - `firmware/` … ネット中継つきMicroPython。`sh firmware/build.sh`
+- `body/` … 本体に貼る「顔シート」（A4、100%で印刷）と、その絵を作るプログラム
 - `tests/run.py` … MicroPythonのPC版でOS全体を試す。`firmware/relay/` … 中継（`test_engine.c` と `test_glue.sh` が試験）
 - `tests/ui.py`、`tests/gate.py` … 本物のブラウザで画面を操作する（要 playwright）
 

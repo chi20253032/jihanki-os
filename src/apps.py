@@ -7,7 +7,7 @@
 import gc
 import sys
 
-LIST = ("stock", "build", "backup", "night", "power", "check", "friends")
+LIST = ("stock", "build", "unjam", "backup", "night", "power", "check", "friends")
 
 
 class Apps:

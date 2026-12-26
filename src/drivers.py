@@ -81,6 +81,17 @@ class Hardware:
                     break
         return dropped if watch else True
 
+    async def shake(self, n, home, amp):
+        """止め具が開かない小さい角度で、左右に揺らして詰まりをほぐす"""
+        try:
+            for k in range(8):
+                self.set(n, home + (amp if k % 2 else -amp))
+                await asyncio.sleep_ms(140)
+        finally:
+            self.set(n, home)
+            await asyncio.sleep_ms(200)
+            self.off(n)
+
     def temp(self):
         if not self.adc:
             return None

@@ -9,7 +9,7 @@ DEFAULT = {
     "schema": 1,
     "settings": {"name": "おうち自販機", "reg_open": True, "sensor": False, "welcome": 0,
                  "guest_on": False, "guest_pass": "", "guest_points": 300, "guest_limit": 2, "guest_total": 10, "guest_net": True, "guest_pause": False, "free": True,
-                 "apps_off": [], "power_min": 60, "theme": "auto"},
+                 "apps_off": [], "power_min": 60, "theme": "auto", "shake": 10},
     "products": {
         "1": {"name": "ONICHA コーン茶", "price": 150, "size": "L", "temp": "cold", "liquid": "#d79a2b", "label": "#f2c230", "cap": "#3a2a1c"},
         "2": {"name": "お～いお茶", "price": 150, "size": "L", "temp": "cold", "liquid": "#a9b83e", "label": "#1f7a45", "cap": "#f4f6f2"},
@@ -31,6 +31,7 @@ DEFAULT = {
     "next_id": 100,
     "days": {},
     "lane_days": {},        # 列ごとの、日ごとの本数（売り切れ予想に使う）
+    "jams": {},             # 列ごとの、詰まった回数と慣らしテストの結果
     "asks": [],             # 入れてほしい商品のリクエスト
     "seed": 0,              # あとから足した商品を、もう入れたか
     "guest": {"day": "", "total": 0, "dev": {}},
