@@ -1091,9 +1091,11 @@ class App:
 
     async def self_test(self):
         try:
-            n = []
-            await updater.fetch("http://127.0.0.1:%d/api/state" % self.port, n.append, 16384)
-            return "lanes" in json.loads(b"".join(n))
+            code, page = await self.web.probe("/")
+            if code != 200 or len(page) < 5000:
+                return False
+            code, body = await self.web.probe("/api/state")
+            return code == 200 and "lanes" in json.loads(body)
         except Exception as e:
             self.k.log("info", "自己確認: %r" % e)
             return False

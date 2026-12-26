@@ -43,7 +43,7 @@ index da45a57..e817fee 100644
 +
  #endif // MICROPY_INCLUDED_RP2_LWIP_LWIPOPTS_H
 diff --git a/ports/rp2/main.c b/ports/rp2/main.c
-index 1ffcabd..f4a9a0a 100644
+index 1ffcabd..a0358d9 100644
 --- a/ports/rp2/main.c
 +++ b/ports/rp2/main.c
 @@ -129,7 +129,7 @@ int main(int argc, char **argv) {
@@ -55,6 +55,15 @@ index 1ffcabd..f4a9a0a 100644
  
      #if MICROPY_HW_ENABLE_PSRAM
      if (psram_size) {
+@@ -242,6 +242,8 @@ int main(int argc, char **argv) {
+ 
+     soft_reset_exit:
+         mp_printf(MP_PYTHON_PRINTER, "MPY: soft reboot\n");
++        extern void jihanki_relay_stop(void);
++        jihanki_relay_stop();
+ 
+         // Hook for resetting anything immediately following a soft reset command.
+         MICROPY_BOARD_START_SOFT_RESET();
 diff --git a/ports/rp2/modules/_boot.py b/ports/rp2/modules/_boot.py
 index 71cb28d..f046b9d 100644
 --- a/ports/rp2/modules/_boot.py

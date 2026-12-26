@@ -84,7 +84,7 @@ class P:                                        # 置き場の頭に /f を付�
 J.os = P(); _o = open; J.open = lambda p, m="r": _o("/f" + p, m)
 assert J.factory() and _o("/f/main.py", "rb").read() == F.MAIN and all(_o("/f/slot_a/" + n, "rb").read() == b for n, b in F.FILES) and _o("/f/slot_a/ok").read() == "0"
 assert not J.factory()
-put('{"version": "2.0.3", "build": 4}'); assert J.upgrade()
+put('{"version": "2.0.3", "build": 4}'); assert J.upgrade() and not J.upgrade()
 import json
 assert json.loads(_o("/f/data/boot.json").read())["trial"] == "b" and all(_o("/f/slot_b/" + n, "rb").read() == b for n, b in F.FILES) and _o("/f/slot_b/ok").read() == "0"
 put('{"version": "99.0.0", "build": 4}'); assert not J.upgrade(); print("OK 引っ越しのとき、古いOSのときだけ新しいOSを試す")

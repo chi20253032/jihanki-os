@@ -65,7 +65,7 @@ int jihanki_ip4_input(struct pbuf *p, struct netif *in) {
 // Pico自身の通信は、友達Wi-Fiを出したあとも家のWi-Fiへ送る
 struct netif *jihanki_route(const ip4_addr_t *src, const ip4_addr_t *dest) {
     struct netif *sta = RELAY_STA;
-    (void)src;
     (void)dest;
+    if (src) return NULL;       // 送り元が決まっているもの（友達への返事など）は、普通の決め方に任せる
     return netif_is_up(sta) && netif_is_link_up(sta) && !ip4_addr_isany_val(*netif_ip4_addr(sta)) ? sta : NULL;
 }

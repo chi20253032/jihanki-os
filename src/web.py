@@ -38,6 +38,25 @@ class Request:
         return ""
 
 
+class Probe:
+    def __init__(self, target):
+        self.data = b"GET " + target.encode() + b" HTTP/1.1\r\nHost: self\r\n\r\n"
+        self.out = bytearray()
+
+    async def read(self, n):
+        d, self.data = self.data[:n], self.data[n:]
+        return d
+
+    def write(self, b):
+        self.out.extend(b)
+
+    async def drain(self):
+        pass
+
+    def get_extra_info(self, k):
+        return ("self", 0)
+
+
 class Server:
     def __init__(self, dispatch, root, log, page="index", catch=False):
         self.dispatch = dispatch
@@ -50,6 +69,13 @@ class Server:
         self.token = "1"            # 画面の版。古い画面からの操作を断る
         self.big = None             # 大きい内容（復元）を受け取ってよいか決める関数
         self.test = False           # テスト用：ヘッダーで友達Wi-Fiのふりをする
+
+    async def probe(self, target):
+        """通信を使わずに、本物と同じ道すじで返事を作ってみる（Picoには自分あての通信機能がない）"""
+        p = Probe(target)
+        await self._serve(p, p)
+        head, _, body = bytes(p.out).partition(b"\r\n\r\n")
+        return int(head.split(b" ")[1]), body
 
     async def start(self, port):
         return await asyncio.start_server(self._client, "0.0.0.0", port, 8)

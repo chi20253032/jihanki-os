@@ -30,6 +30,14 @@ void __attribute__((naked)) isr_hardfault(void) {
         "mov r2, #0\nmsr msplim, r2\nldr r1, =0x20081000\nmov sp, r1\nb jihanki_fault\n.ltorg\n");
 }
 
+// Pythonだけの再起動のとき。エンジンのメモリが消えるので、先に切り離す
+void jihanki_relay_stop(void) {
+    MICROPY_PY_LWIP_ENTER
+    api = NULL;
+    q_clear();
+    MICROPY_PY_LWIP_EXIT
+}
+
 static mp_obj_t nr_install(mp_obj_t addr) {
     const relay_api_t *a = (const relay_api_t *)(uintptr_t)mp_obj_get_int_truncated(addr);
     if (a && a->abi != RELAY_ABI) mp_raise_ValueError(MP_ERROR_TEXT("engine abi"));

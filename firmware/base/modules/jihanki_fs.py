@@ -206,21 +206,33 @@ def number(v):
     return [int(x) for x in v.split(".")]
 
 
+def version(slot):
+    import json
+    if not exists("/slot_" + slot + "/ok"):
+        return [0]
+    try:
+        with open("/slot_" + slot + "/version.json") as f:
+            return number(json.load(f)["version"])
+    except (OSError, ValueError, KeyError):
+        return [0]
+
+
 def upgrade():
-    """引っ越しのとき、OSが古ければ、土台に入っている新しいOSを使っていない側に入れて試す。だめなら今の版に戻る"""
+    """入っているOSが土台の中のOSより古ければ、使っていない側に入れて試す。だめなら今の版に戻る（同じ版は1回だけ）"""
     import json
     import jihanki_factory as F
     s = {"active": "a"}
     if exists("/data/boot.json"):
-        with open("/data/boot.json") as f:
-            s = json.load(f)
-    now = "/slot_" + s["active"]
-    with open(now + "/version.json") as f:
-        if number(json.load(f)["version"]) >= number(F.VERSION):
-            return False
+        try:
+            with open("/data/boot.json") as f:
+                s.update(json.load(f))
+        except ValueError:
+            pass
+    if s.get("factory") == F.VERSION or max(version("a"), version("b")) >= number(F.VERSION):
+        return False
     to = "b" if s["active"] == "a" else "a"
     install("/slot_" + to, F)
-    s.update({"trial": to, "tries": 0, "fails": 0, "note": ""})
+    s.update({"trial": to, "tries": 0, "fails": 0, "note": "", "factory": F.VERSION})
     with open("/data/boot.tmp", "w") as f:
         json.dump(s, f)
     os.rename("/data/boot.tmp", "/data/boot.json")
@@ -271,7 +283,7 @@ def boot():
     try:
         if factory():
             print("OSを入れ直しました")
-        elif did == "moved" and upgrade():
+        elif upgrade():
             print("新しいOSも入れました")
     except (ImportError, OSError, ValueError, KeyError) as e:
         print("factory:", repr(e))

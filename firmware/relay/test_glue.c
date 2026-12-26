@@ -42,6 +42,7 @@ int main(int c, char **v) {
     ip4addr_aton("192.168.0.9", &ip); ip4addr_aton("255.255.255.0", &m); ip4addr_aton("192.168.0.1", &g); netif_add(&nif[0], &ip, &m, &g, 0, ini, ethernet_input); netif_set_up(&nif[0]);
     ip4addr_aton("192.168.4.1", &ip); netif_add(&nif[1], &ip, &m, &ip, 0, ini, ethernet_input); netif_set_default(&nif[1]); netif_set_up(&nif[1]);
     ip4addr_aton("8.8.8.8", &ip); int route = ip4_route(&ip) == &nif[0];
+    { ip4_addr_t f; ip4addr_aton("192.168.4.20", &f); route = route && ip4_route_src(netif_ip4_addr(&nif[1]), &f) == &nif[1] && ip4_route_src(netif_ip4_addr(&nif[0]), &ip) == &nif[0]; }
     api = &A; ip4addr_aton("192.168.4.16", &ip); napt_allow(&N, ip.addr, 1); arp(1, ip.addr); arp(0, g.addr);
     int free0 = memp_pools[MEMP_PBUF_POOL]->stats->used; uint32_t worst = 0, lost = 0; uint8_t b[1600];
     credit = 8; us = 1000; next_credit = us;

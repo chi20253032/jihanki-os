@@ -6,6 +6,7 @@ def build(out,main,b):
     fs.context.buffer=bytearray(f[0x200000:]);fs.mount()
     with fs.open('slot_a/app.py','wb') as g:g.write(main.encode())
     f[0x200000:]=fs.context.buffer
+    with fs.open('slot_a/version.json','wb') as g:g.write(b'{"version":"99.0.0","build":1}')
     with fs.open('slot_a/base.py','wb') as g:g.write(open('/home/claude/jihanki-repo/src/base.py','rb').read())
     f[0x200000:]=fs.context.buffer
     a=open('/tmp/emu/b1.bin','rb').read();f[0x2000:0x100000]=a+b'\xff'*(0xfe000-len(a))

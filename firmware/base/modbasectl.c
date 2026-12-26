@@ -5,6 +5,7 @@
 #include "boot/picoboot_constants.h"
 #include "pico/bootrom.h"
 #include "hardware/sync.h"
+#include "hardware/structs/watchdog.h"
 #include "hardware/flash.h"
 #include "hardware/watchdog.h"
 #include "rp2_flash.h"
@@ -48,8 +49,17 @@ static mp_obj_t bc_buy(void) {          // お試し中の土台を採用する�
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(bc_buy_obj, bc_buy);
 
-static mp_obj_t bc_feed(void) {         // お試し中の時間切れを延ばす
-    watchdog_hw->load = 0xffffff;
+// お試し中なら時間切れを延ばす。そうでなければ、見張りタイマーを止める。
+// 起動プログラムの再起動はタイマーで行われ、「動作中」の印が再起動のあとも残る。
+// そのまま load に書くと、また動きだして約16秒ごとに再起動してしまう。
+static void feed_or_stop(void) {
+    boot_info_t b;
+    if (rom_get_boot_info(&b) && (b.tbyb_and_update_info & 1)) watchdog_hw->load = 0xffffff;
+    else hw_clear_bits(&watchdog_hw->ctrl, WATCHDOG_CTRL_ENABLE_BITS);
+}
+
+static mp_obj_t bc_feed(void) {
+    feed_or_stop();
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(bc_feed_obj, bc_feed);

@@ -44,8 +44,8 @@ export function make() {
   for (const [n, sh, arr] of [['readUint32', 2, 'flash32'], ['readUint16', 1, 'flash16'], ['readUint8', 0, 'flash']]) { const old = rp[n].bind(rp); rp[n] = a => { a >>>= 0; if (a >= 0x10000000 && a < 0x20000000 && !(a & (1 << sh) - 1) && !(a >= 0x18000000 && a < 0x1c000000)) { const p = xip(a); return p < 0 ? 0xffffffff : rp[arr][p >>> sh]; } return old(a); }; }
   const R = rp.reset.bind(rp); rp.resets = 0; rp.reset = (...a) => { rp.resets++; q.reset(); R(...a); };
 
-  rp.watchdog.onWatchdogTrigger = () => { rp.fired = rp.watchdog.reason; };
+  rp.watchdog.onWatchdogTrigger = () => { rp.fired = rp.watchdog.reason; rp.wasOn = rp.watchdog.enable; };
   return rp;
 }
 
-export function warm(old) { const rp = make(); rp.flash.set(old.flash); rp.sram.set(old.sram); rp.watchdog.scratchData.set(old.watchdog.scratchData); const b = old.peripherals[0x400e0], n = rp.peripherals[0x400e0]; if (b && b.bootram) n.bootram = b.bootram.slice(); rp.reset(); rp.watchdog.reason = old.fired; return rp; }
+export function warm(old) { const rp = make(); rp.flash.set(old.flash); rp.sram.set(old.sram); rp.watchdog.scratchData.set(old.watchdog.scratchData); const b = old.peripherals[0x400e0], n = rp.peripherals[0x400e0]; if (b && b.bootram) n.bootram = b.bootram.slice(); rp.reset(); rp.watchdog.reason = old.fired; const w = rp.watchdog; let stale = old.watchdog.enable || old.wasOn; const W = w.writeUint32.bind(w), R = w.readUint32.bind(w); w.readUint32 = o => o === 0 && stale ? (R(0) | 1 << 30) >>> 0 : R(o); w.writeUint32 = (o, v) => { if (o === 0) stale = false; W(o, v); if (o === 4 && stale) { W(0, 1 << 30); log.stale = (log.stale || 0) + 1; } }; return rp; }
