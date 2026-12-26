@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """土台に入れるPythonのファイルを用意する: python3 tools/make_factory.py 出力先"""
-import gzip, pathlib, shutil, sys, tempfile, zlib
+import ast, gzip, io, pathlib, shutil, sys, tempfile, tokenize, zlib
 import release
 R = pathlib.Path(__file__).resolve().parent.parent
 out = pathlib.Path(sys.argv[1])
@@ -25,14 +25,29 @@ def page(b):
     for s in SHARED:
         out = [x for p in out for x in ([p] if s not in p else [p[:p.index(s)], s, p[p.index(s) + len(s):]])]
     return [chunk(x) for x in out if x]
-def pack(name, b):
-    """プログラムは縮めて入れる（.mpyは、もう縮んでいるのでそのまま）"""
-    if name.endswith(".html.gz"):
-        return name, page(b), -1
-    if not name.endswith(".py"):
-        return name, b, 0
-    z = zlib.compressobj(9, zlib.DEFLATED, 12)      # 戻すときのメモリは4KBで済む
-    return name, z.compress(b) + z.flush(), len(b)
-packed = [pack(*f) for f in files]
-(out / "jihanki_factory.py").write_text("# 自動で作られるファイル\nBUILD = 0\nVERSION = %r\nMAIN = %r\nCHUNKS = (\n%s)\nFILES = (\n%s)\n" % (version, (R / "main.py").read_bytes(), "".join("    (%r, %d),\n" % c for c in chunks), "".join("    (%r, %r, %d),\n" % f for f in packed)))
-print("OS一式 %.0fKB、縮めて %.0fKB" % (sum(len(b) for _, b in files) / 1024, (sum(len(b) for _, b, _ in packed if isinstance(b, bytes)) + sum(len(c) for c, _ in chunks)) / 1024))
+def slim(b):
+    """プログラムの動きはそのままに、注釈と空の行だけを取る"""
+    src = b.decode()
+    lines = src.splitlines(keepends=True)
+    for t in tokenize.generate_tokens(io.StringIO(src).readline):
+        if t.type == tokenize.COMMENT:
+            r, c = t.start
+            lines[r - 1] = lines[r - 1][:c].rstrip() + "\n"
+    keep, multi = [], set()
+    for t in tokenize.generate_tokens(io.StringIO(src).readline):
+        if t.type == tokenize.STRING and t.end[0] > t.start[0]:
+            multi |= set(range(t.start[0], t.end[0] + 1))       # 何行も続く文字は、空の行もそのまま
+    out = "".join(l for n, l in enumerate(lines, 1) if l.strip() or n in multi)
+    assert ast.dump(ast.parse(out)) == ast.dump(ast.parse(src))
+    return out.encode()
+
+
+# プログラムは全部つなげて1回で縮める（似た書き方が多いので、別々より2割小さい）
+solid = [(n, slim(b)) for n, b in files if n.endswith(".py")]
+body = b"".join(b for _, b in solid)
+packed = [(n, page(b), -1) if n.endswith(".html.gz") else (n, b, 0) for n, b in files if not n.endswith(".py")]
+text = "# 自動で作られるファイル\nBUILD = 0\nVERSION = %r\nMAIN = %r\nCHUNKS = (\n%s)\nFILES = (\n%s)\nPY = %r\nCODE = %r\n" % (
+    version, (R / "main.py").read_bytes(), "".join("    (%r, %d),\n" % c for c in chunks), "".join("    (%r, %r, %d),\n" % f for f in packed), tuple((n, len(b)) for n, b in solid), zlib.compress(body, 9))
+size = sum(len(b) for _, b, _ in packed if isinstance(b, bytes)) + sum(len(c) for c, _ in chunks) + len(zlib.compress(body, 9))
+(out / "jihanki_factory.py").write_text(text)
+print("OS一式 %.0fKB、縮めて %.0fKB" % (sum(len(b) for _, b in files) / 1024, size / 1024))

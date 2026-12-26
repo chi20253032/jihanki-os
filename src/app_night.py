@@ -75,7 +75,7 @@ class Main:
             a.used()                # おやすみ中なら、普段の速さに戻してから
             await a.update_apply(Req(), None)
             await asyncio.sleep(1)
-            while a.lock.locked():
+            while a.upd["state"] in ("work", "reboot"):
                 await asyncio.sleep(2)
             self.s["last"] = 0      # ここに来たら、入れる前にやめている（入れた場合は再起動している）
             self.save()

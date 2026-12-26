@@ -78,7 +78,9 @@ rp2.M[:] = b"\\xff" * len(rp2.M); fs, did = J.prepare(); assert did == "new"; pr
 import jihanki_factory as F, deflate, io
 Z = lambda b: deflate.DeflateIO(io.BytesIO(b), deflate.ZLIB).read()
 WANT = [(n, b"".join(Z(F.CHUNKS[i][0]) for i in b) if z < 0 else Z(b) if z else b) for n, b, z in F.FILES]
-assert all(len(b) == z for (n, b), (_, _, z) in zip(WANT, F.FILES) if z > 0)
+C = Z(F.CODE); at = 0
+for n, z in F.PY: WANT.append((n, C[at:at + z])); at += z
+assert at == len(C) and len(F.PY) > 25
 def got(p):                                     # 画面は、gzipとして正しく読めるかも見る
     b = _o(p, "rb").read()
     return deflate.DeflateIO(io.BytesIO(b), deflate.GZIP).read() if p.endswith(".gz") else b

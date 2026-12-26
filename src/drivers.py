@@ -130,16 +130,24 @@ class Hardware:
 
     async def _push_fast(self, n, home, angle, hold, watch):
         """動きの全部を土台に任せる。途中でOSが止まっても、真ん中に戻って力が抜ける"""
+        for _ in range(100):            # 前の動きの後始末を待つ
+            if not jcore.state()[0]:
+                break
+            await asyncio.sleep_ms(20)
         if not jcore.push(n, pulse(angle), pulse(home), hold, 600, 400, watch, 2500):
             raise OSError(16)
         try:
-            end = time.ticks_add(time.ticks_ms(), hold + 5000)
+            t0 = time.ticks_ms()
+            end = time.ticks_add(t0, hold + 5000)
             while jcore.state()[0]:
+                if not watch and time.ticks_diff(time.ticks_ms(), t0) > hold + 680:
+                    return True             # 棒は真ん中に戻った。力を抜くのは、このあと割り込みがする
                 if time.ticks_diff(end, time.ticks_ms()) < 0:
                     raise OSError(110)
                 await asyncio.sleep_ms(20)
-        finally:
+        except BaseException:
             jcore.set(n, 0, 1)
+            raise
         _, dropped, ms = jcore.state()
         if watch and dropped:
             self.drop_ms = ms

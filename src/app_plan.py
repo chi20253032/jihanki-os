@@ -6,7 +6,7 @@ from kernel import JST, now, quiet, reset
 from web import ApiError
 
 THEMES = ("auto", "off", "spring", "summer", "autumn", "winter", "halloween", "xmas", "yearend", "newyear")
-DO = ("off", "on", "theme", "say", "reboot")
+DO = ("off", "on", "theme", "look", "say", "reboot")
 
 
 class Main:
@@ -45,6 +45,9 @@ class Main:
         elif p["do"] == "theme":
             if v not in THEMES:
                 raise ApiError("その飾りはありません")
+        elif p["do"] == "look":
+            if v is not None and not any(x["id"] == v for x in d["looks"]):
+                raise ApiError("その見た目はありません")
         elif p["do"] == "say":
             v = str(v or "").strip()
             if not 1 <= len(v) <= 40:
@@ -108,6 +111,11 @@ class Main:
         elif p["do"] == "theme":
             a.d["settings"]["theme"] = v
             m = "飾りを変えました"
+        elif p["do"] == "look":
+            if v is not None and not any(x["id"] == v for x in a.d["looks"]):
+                return
+            a.d["settings"]["look"] = v
+            m = "見た目を変えました"
         elif p["do"] == "say":
             a.notices = (a.notices + [{"t": now(), "m": v}])[-10:]
             m = "お知らせを出しました"

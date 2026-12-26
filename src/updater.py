@@ -65,7 +65,7 @@ def http_time(h):
         return None
 
 
-async def fetch(url, sink, limit):
+async def fetch(url, sink, limit, calm=None):
     """urlを読み、少しずつsinkに渡す"""
     scheme, _, rest = url.partition("://")
     host, _, path = rest.partition("/")
@@ -102,6 +102,8 @@ async def fetch(url, sink, limit):
             b = await asyncio.wait_for(r.read(min(1024, size - got)), 15)
             if not b:
                 raise OSError(104)      # 途中で切れた。やり直す
+            if calm:
+                await calm()
             got += len(b)
             sink(b)
     finally:
@@ -170,7 +172,7 @@ def reuse(have, f, path):
         return False
 
 
-async def install(base, m, slot, progress, have=None):
+async def install(base, m, slot, progress, have=None, calm=None):
     total = sum(f["size"] for f in m["files"])
     wipe(slot)
     v = os.statvfs(".")
@@ -187,7 +189,9 @@ async def install(base, m, slot, progress, have=None):
                 pass
         async def go():
             with open(path, "wb") as out:
-                await fetch("%s%d/%s" % (base, m["build"], f["path"]), out.write, f["size"])
+                await fetch("%s%d/%s" % (base, m["build"], f["path"]), out.write, f["size"], calm)
+        if calm:
+            await calm()
         if not reuse(have, f, path):
             await retry(go)
         if file_sha(path) != f["sha256"]:       # フラッシュから読み直して確認

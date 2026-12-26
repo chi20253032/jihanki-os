@@ -212,8 +212,13 @@ class Server:
             return await w.drain()
         if self.on_page:
             self.on_page()
-        path = self.root + "/www/" + ("login" if req.path == "/login" and not self.catch else self.file) + ".html.gz"
-        w.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Encoding: gzip\r\nCache-Control: no-cache\r\nX-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % os.stat(path)[6]).encode())
+        name = "login" if req.path == "/login" and not self.catch else self.file
+        tag = "" if self.catch else '"%s-%s"' % (self.token, name)
+        if tag and tag in req.headers.get("if-none-match", ""):     # スマホが同じ版をもう持っている
+            w.write(("HTTP/1.1 304 Not Modified\r\nETag: %s\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" % tag).encode())
+            return await w.drain()
+        path = self.root + "/www/" + name + ".html.gz"
+        w.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Encoding: gzip\r\nCache-Control: no-cache\r\n%sX-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % ("ETag: " + tag + "\r\n" if tag else "", os.stat(path)[6])).encode())
         buf = bytearray(1460)
         mv = memoryview(buf)
         with open(path, "rb") as f:

@@ -168,9 +168,10 @@ def main():
         def log_message(s, *a): pass
         def do_GET(s):
             H.got.append(s.path)
+            if s.path.endswith("/version.json"): time.sleep(H.slow)
             if H.fail: H.fail -= 1; s.connection.close(); return
             super().do_GET()
-    H.fail = 0; H.got = []; main.H = H
+    H.fail = 0; H.slow = 0; H.got = []; main.H = H
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
     setup_scenario(d)
     shutil.rmtree(d / "data"); (d / "data").mkdir()
@@ -426,7 +427,8 @@ def scenario(p, d, rel):
     f = rel / "2/version.json"; good = f.read_bytes(); f.write_bytes(good[:-1] + b"#"); call("POST", "/api/admin/update_apply", {}, A); _until(lambda: "失敗" in call("GET", "/api/admin", sid=A)["update"]["state"])
     ok(json.loads((d / "data/boot.json").read_text())["trial"] is None and call("GET", "/api/admin", sid=A)["version"]["build"] == 1, "壊れたファイルは入れない"); f.write_bytes(good); main.H.got.clear()
     before = json.loads((d / "data/state.json").read_text())["users"]
-    call("POST", "/api/admin/update_apply", {}, A); p.p.wait(60); p.boot(); time.sleep(4)
+    main.H.slow = 5; call("POST", "/api/admin/lane", {"i": 1, "stock": 9, "on": True}, A); call("POST", "/api/admin/update_apply", {}, A); time.sleep(3); st = call("GET", "/api/state"); r = call("POST", "/api/buy", {**Q, "rid": "up1"}, U)
+    ok(st["upd"] and st["busy"] == "" and r.get("ok") and call("POST", "/api/admin/update_apply", {}, A)["_s"] == 409, "更新を受け取っている間も、商品を出せる。二重に更新は始まらない"); p.p.wait(60); main.H.slow = 0; before = json.loads((d / "data/state.json").read_text())["users"]; p.boot(); time.sleep(4)
     b = json.loads((d / "data/boot.json").read_text()); ok(call("GET", "/api/admin", sid=A)["version"]["build"] == 2 and b["active"] == "b" and not b["trial"], "更新して新しい版で動く")
     ok(json.loads((d / "data/state.json").read_text())["users"] == before, "更新してもアカウントが残る")
     ok({x for x in main.H.got if x.startswith("/2/")} == {"/2/version.json", "/2/relay_engine.mpy"}, "変わったファイルだけを受け取る")
@@ -476,6 +478,22 @@ def deep(p, d, A, U, cf0):
     r = [q for q in call("GET", "/api/admin/ai", sid=A)["stock"] if q["p"] == "2"][0]; ok(1 <= r["in"] <= 2 and abs(r["rate"] - 4) < .1 and r["sure"], "1日4本のペースで、8本が1〜2日後になくなると予測する")
     r = call("GET", "/api/ai", sid=U); ok(r["pick"] and r["pick"][0]["why"] and call("GET", "/api/ai")["_s"] == 401, "おすすめを理由つきで出す")
     ok(call("POST", "/api/admin/ai_learn", {"text": "いつもの", "k": "pick"}, A)["ex"] == [["いつもの", "pick"]] and call("POST", "/api/admin/ai_learn", {"text": "x", "k": "pick"}, U)["_s"] == 403 and call("GET", "/api/ai", sid=U)["ex"] == [["いつもの", "pick"]], "言い方を覚えさせられる"); ok(call("POST", "/api/admin/ai_learn", {"text": "いつもの", "k": None}, A)["ex"] == [], "忘れさせられる")
+    # 5.2
+    LK = {"n": "夏", "a": "#112233", "b": "#445566", "bg": "sea", "btn": "round", "snd": "game", "fx": "spin"}; r = call("POST", "/api/admin/look", LK, A); call("POST", "/api/admin/look_use", {"id": r["id"]}, A); ok(call("GET", "/api/state")["look"]["bg"] == "sea" and all(call("POST", "/api/admin/look", {**LK, **x}, A)["_s"] == 400 for x in ({"bg": "x"}, {"a": "red"}, {"n": ""}, {"fx": None})) and call("POST", "/api/admin/look", LK, U)["_s"] == 403 and call("POST", "/api/admin/look_use", {"id": "zz"}, A)["_s"] == 404, "見た目を作って使う。おかしい値と一般の人は断る")
+    pid = r["id"]; ok(call("POST", "/api/admin/plan", {"at": "03:00", "do": "look", "v": "zz"}, A)["_s"] == 400, "無い見た目の予定は断る"); i9 = call("POST", "/api/admin/plan", {"at": "03:00", "do": "look", "v": pid}, A)["id"]; call("POST", "/api/admin/plan_del", {"id": i9}, A)
+    v0 = call("GET", "/api/state")["lanes"][1]["p"].get("art"); call("POST", "/api/admin/art", {"id": "2", "art": "21AABBCC.10DDEE"}, A); ok(v0 is None and call("GET", "/api/state")["lanes"][1]["p"]["art"] == 1 and call("GET", "/api/art?id=2")["art"] == "21AABBCC.10DDEE", "ラベルに絵を描く"); ok(all(call("POST", "/api/admin/art", {"id": x, "art": y}, A)["_s"] in (400, 404) for x, y in (("2", "x" * 3601), ("2", "<b>"), ("../state", "A"), ("99", "A"))) and call("GET", "/api/art?id=../state")["_s"] == 404, "おかしい絵と場所のごまかしを断る")
+    q = call("GET", "/api/admin", sid=A)["products"]["2"]; call("POST", "/api/admin/product", {**{k: q[k] for k in ("name", "price", "size", "temp", "liquid", "label", "cap")}, "id": "2"}, A); ok(call("GET", "/api/admin", sid=A)["products"]["2"]["art"] == 1 and call("GET", "/api/admin/backup", sid=A)["art"] == {"2": "21AABBCC.10DDEE"}, "商品を直しても絵は残り、控えにも入る")
+    call("POST", "/api/board", {"text": " むぎ茶  入れたよ "}, U); ok(call("GET", "/api/state", sid=A)["msg"]["x"] == "むぎ茶 入れたよ" and call("GET", "/api/state")["msg"] is None and call("POST", "/api/board", {"text": "x" * 61}, U)["_s"] == 400, "伝言板にはる。ログインしていない人には見せない"); [call("POST", "/api/board", {"text": "a%d" % i}, U) for i in range(4)]; ok(call("POST", "/api/board", {"text": "b"}, U)["_s"] == 409, "伝言は1時間に5つまで")
+    bb = call("GET", "/api/people", sid=U)["board"]; call("POST", "/api/board", {"text": "管理者"}, A); a1 = call("GET", "/api/people", sid=A)["board"][0]["id"]; ok(call("POST", "/api/board_del", {"id": a1}, U)["_s"] == 403 and call("POST", "/api/board_del", {"id": bb[0]["id"]}, U)["_s"] == 200 and call("POST", "/api/board_del", {"id": bb[1]["id"]}, A)["_s"] == 200, "自分の伝言だけ消せる。管理者は全部消せる")
+    for x in call("GET", "/api/admin", sid=A)["asks"]: call("POST", "/api/admin/ask", {"id": x["id"], "st": "del"}, A)
+    call("POST", "/api/ask", {"text": "カルピス"}, U); call("POST", "/api/ask", {"text": "コーラ"}, A); k = {x["x"]: x for x in call("GET", "/api/people", sid=A)["asks"]}; r = call("POST", "/api/like", {"id": k["カルピス"]["id"]}, A); r2 = call("GET", "/api/people", sid=U)["asks"]; ok(r["n"] == 2 and r2[0]["x"] == "カルピス" and call("POST", "/api/like", {"id": k["コーラ"]["id"]}, A)["_s"] == 400 and call("POST", "/api/like", {"id": k["カルピス"]["id"]}, A)["n"] == 1, "リクエストに「ほしい」を押すと多い順に並び、もう一度で取り消せる")
+    ok(call("POST", "/api/birthday", {"d": time.strftime("%m-%d", time.gmtime(time.time() + 9 * 3600))}, U)["_s"] == 200 and call("GET", "/api/state", sid=U)["me"]["bday"] and not call("GET", "/api/state", sid=A)["me"]["bday"] and "bd" not in json.dumps(call("GET", "/api/admin", sid=A)["users"]) and all(call("POST", "/api/birthday", {"d": x}, U)["_s"] == 400 for x in ("13-01", "02-30", "1-1", "2010-01-01")), "誕生日の人だけお祝いになり、ほかの人には見えない"); call("POST", "/api/birthday", {"d": None}, U); ok(not call("GET", "/api/state", sid=U)["me"]["bday"], "誕生日を消せる")
+    EV = {"n": "会", "m": "おめでとう", "day": "2027-01-16", "at": "18:00", "count": True, "fw": True, "every": False}; e1 = call("POST", "/api/admin/event", EV, A)["id"]; ok(call("GET", "/api/state")["events"][0]["m"] == "おめでとう" and all(call("POST", "/api/admin/event", {**EV, **x}, A)["_s"] == 400 for x in ({"day": "2027-1-1"}, {"at": "25:00"}, {"n": ""}, {"m": "x" * 25})) and call("POST", "/api/admin/event", EV, U)["_s"] == 403, "イベントを作る"); call("POST", "/api/admin/event_del", {"id": e1}, A); ok(call("GET", "/api/state")["events"] == [], "イベントを消す")
+    ok(call("POST", "/api/admin/fell", {"i": 1}, A)["_s"] == 409, "出す前に「今落ちた」は押せない"); call("POST", "/api/admin/lane", {"i": 1, "on": True}, A); th = threading.Thread(target=lambda: call("POST", "/api/admin/test", {"i": 1}, A)); th.start(); time.sleep(.9); r = call("POST", "/api/admin/fell", {"i": 1}, A); th.join(); ok(500 < r["ms"] < 1100 and call("GET", "/api/state")["lanes"][1]["fall"] == r["ms"], "落ちる瞬間を列に覚える（%dms）" % r["ms"])
+    with OPEN.open("http://127.0.0.1:%d/" % PORT) as f: et = f.headers["ETag"]
+    try: OPEN.open(urllib.request.Request("http://127.0.0.1:%d/" % PORT, headers={"If-None-Match": et})); ok(False, "304")
+    except urllib.error.HTTPError as e: ok(e.code == 304 and call("GET", "/api/state")["token"] in et, "変わっていない画面は送り直さない")
+    call("POST", "/api/admin/look_del", {"id": pid}, A); ok(call("GET", "/api/state")["look"] is None, "使っている見た目を消すと、いつもの見た目に戻る")
     r = call("POST", "/api/ready", {"lane": 1}, U); n5 = J("state.json")["lanes"][1]["stock"]; ok(r["_s"] == 200 and J("state.json")["lanes"][1]["stock"] == n5 and call("POST", "/api/ready", {"lane": 1})["_s"] == 401 and "売り切れ" in call("POST", "/api/ready", {"lane": 5}, U)["error"], "下準備は、出せるか確かめるだけで何も変えない")
     k = call("POST", "/api/handoff", {}, U)["k"]; r = call("POST", "/api/handoff_use", {"k": k}); ok(r["me"]["name"] == "こ" and call("GET", "/api/state", sid=r["_sid"])["me"]["name"] == "こ" and call("POST", "/api/handoff_use", {"k": k})["_s"] == 403, "引き継ぎ券は1回だけ使える")
     k = call("POST", "/api/handoff", {}, U)["k"]; ok(call("POST", "/api/handoff_use", {"k": k}, ip="10.0.0.9")["_s"] == 403 and call("POST", "/api/handoff_use", {"k": "x"})["_s"] == 403 and call("POST", "/api/handoff", {})["_s"] == 401, "ほかの端末では使えない")

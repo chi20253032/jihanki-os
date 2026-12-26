@@ -232,13 +232,22 @@ def install(slot, F):
         with open(slot + "/" + name, "wb") as f:
             if not size:
                 f.write(data)
-            elif size > 0:
-                unpack(data, size, f)
             else:                           # 画面。共通の部品をつなぐ
                 g = Gz(f)
                 for i in data:
                     unpack(F.CHUNKS[i][0], F.CHUNKS[i][1], g)
                 g.close()
+    import deflate
+    import io
+    z = deflate.DeflateIO(io.BytesIO(F.CODE), deflate.ZLIB)     # プログラムは全部つながっているので、順に切り分ける
+    for name, size in F.PY:
+        with open(slot + "/" + name, "wb") as f:
+            while size:
+                b = z.read(min(1024, size))
+                if not b:
+                    raise OSError("土台の中のOSが壊れています")
+                f.write(b)
+                size -= len(b)
     with open(slot + "/ok", "w") as f:
         f.write(str(F.BUILD))
 

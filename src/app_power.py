@@ -63,7 +63,7 @@ class Main:
 
     def ready(self):
         a = self.a
-        return not (a.lock.locked() or a.going or a.refill or a.boot.is_trial or a.base.trial) and not quiet() and a.k.uptime > a.opt("power_up", 600) and a.wlan.isconnected()
+        return not (a.lock.locked() or a.going or a.refill or a.boot.is_trial or a.base.trial) and not quiet() and a.upd["state"] != "work" and a.k.uptime > a.opt("power_up", 600) and a.wlan.isconnected()
 
     async def run(self):
         a = self.a

@@ -10,6 +10,6 @@ def page(out, base, app, title=""):
     (R / "src/www" / out).write_text(h, encoding="utf-8")
 
 
-page("index.html", "page.html", r("app.js").replace("/*QR*/", r("qr.js")).replace("/*MAKE*/", r("make.js")).replace("/*FEEL*/", r("feel.js")).replace("/*AI*/", r("ai_model.js") + r("ai.js")).replace("/*MORE*/", r("more.js")).replace("/*EVENT*/", r("event.js")))
+page("index.html", "page.html", r("app.js").replace("/*QR*/", r("qr.js")).replace("/*MAKE*/", r("make.js")).replace("/*FEEL*/", r("feel.js")).replace("/*AI*/", r("ai_model.js") + r("ai.js")).replace("/*MORE*/", r("more.js") + r("look.js")).replace("/*EVENT*/", r("event.js")))
 page("login.html", "gate.html", r("login.js"), "Wi-Fiにログイン")
 page("setup.html", "gate.html", r("qr.js") + r("setup.js"), "自販機の設定")
