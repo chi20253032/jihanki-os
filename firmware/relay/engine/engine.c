@@ -59,11 +59,23 @@ static mp_obj_t stats(mp_obj_t ms) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(stats_obj, stats);
 
+static mp_obj_t clients(mp_obj_t ms) {      // [(住所4バイト, 通信量, 最後に使ってからの秒数)]
+    uint32_t t = mp_obj_get_int(ms);
+    mp_obj_t out = mp_obj_new_list(0, NULL);
+    for (int i = 0; N && i < NAPT_CLIENTS; i++) if (N->ok[i]) {
+        mp_obj_t v[3] = { mp_obj_new_bytes((uint8_t *)&N->ok[i], 4), mp_obj_new_int_from_uint(N->cb[i]), mp_obj_new_int_from_uint(((t - N->ct[i]) & 0x3fffffff) / 1000) };
+        mp_obj_list_append(out, mp_obj_new_tuple(3, v));
+    }
+    return out;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(clients_obj, clients);
+
 mp_obj_t mpy_init(mp_obj_fun_bc_t *self, size_t n_args, size_t n_kw, mp_obj_t *args) {
     MP_DYNRUNTIME_INIT_ENTRY
     mp_store_global(MP_QSTR_size, MP_OBJ_FROM_PTR(&size_obj));
     mp_store_global(MP_QSTR_begin, MP_OBJ_FROM_PTR(&begin_obj));
     mp_store_global(MP_QSTR_allow, MP_OBJ_FROM_PTR(&allow_obj));
     mp_store_global(MP_QSTR_stats, MP_OBJ_FROM_PTR(&stats_obj));
+    mp_store_global(MP_QSTR_clients, MP_OBJ_FROM_PTR(&clients_obj));
     MP_DYNRUNTIME_INIT_EXIT
 }

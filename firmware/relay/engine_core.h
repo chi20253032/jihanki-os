@@ -20,6 +20,7 @@ typedef struct {
 typedef struct {
     uint32_t ap, sta, stamask, dns;     // ネットワーク順
     uint32_t ok[NAPT_CLIENTS];          // 「はじめる」を押した友達
+    uint32_t cb[NAPT_CLIENTS], ct[NAPT_CLIENTS];    // その人の通信量と、最後に使った時刻
     napt_e e[NAPT_N];
     uint32_t bytes, drops;
     uint16_t next;
@@ -76,13 +77,27 @@ static int n_allowed(const napt_t *N, uint32_t ip) {
     return 0;
 }
 
+static void n_count(napt_t *N, uint32_t ip, uint32_t len, uint32_t now) {
+    N->bytes += len;
+    for (int i = 0; i < NAPT_CLIENTS; i++) if (N->ok[i] == ip) { N->cb[i] += len; N->ct[i] = now; return; }
+}
+
 static void napt_allow(napt_t *N, uint32_t ip, int yes) {
-    int f = -1;
+    int f = -1, old = 0;
+    if (!ip) return;
     for (int i = 0; i < NAPT_CLIENTS; i++) {
         if (N->ok[i] == ip) { if (!yes) N->ok[i] = 0; else return; }
         else if (!N->ok[i]) f = i;
+        if ((int32_t)(N->ct[i] - N->ct[old]) < 0) old = i;
     }
-    if (yes && f >= 0) N->ok[f] = ip;
+    if (yes) {
+        if (f < 0) { napt_allow(N, N->ok[old], 0); f = old; }       // 満員なら、いちばん長く使っていない人と入れ替える
+        N->ok[f] = ip;
+        N->cb[f] = 0;
+        uint32_t t = 0;                                             // 入ったばかりの人は、いちばん新しい扱い
+        for (int i = 0; i < NAPT_CLIENTS; i++) if (i != f && (int32_t)(N->ct[i] - t) > 0) t = N->ct[i];
+        N->ct[f] = t + 1;
+    }
     if (!yes) for (int i = 0; i < NAPT_N; i++) if (N->e[i].cip == ip) N->e[i].proto = 0;
 }
 
@@ -156,7 +171,7 @@ static int napt_out(napt_t *N, uint8_t *p, int have, uint32_t now) {
     uint16_t o = n_rd(p + 8);
     p[8]--;
     n_fix(p + 10, o, n_rd(p + 8));
-    N->bytes += n_rd(p + 2);
+    n_count(N, src, n_rd(p + 2), now);
     return NAPT_FWD;
 }
 
@@ -179,7 +194,7 @@ static int napt_in(napt_t *N, uint8_t *p, int have, uint32_t now) {
     uint16_t o = n_rd(p + 8);
     p[8]--;
     n_fix(p + 10, o, n_rd(p + 8));
-    N->bytes += n_rd(p + 2);
+    n_count(N, e->cip, n_rd(p + 2), now);
     return NAPT_FWD;
 }
 #endif

@@ -9,7 +9,7 @@ SHOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp())
 t = pathlib.Path(tempfile.mkdtemp()); d = t / "pico"; (d / "mock").mkdir(parents=True); (d / "data").mkdir()
 for k, v in run.MOCK.items(): (d / "mock" / k).write_text(v)
 shutil.copy(run.ROOT / "main.py", d); release.make_slot(d / "slot_a", 1); (d / "slot_a/relay_engine.mpy").unlink(); (d / "slot_a/ok").write_text("1")
-(d / "data/config.json").write_text(json.dumps({"wifi_ssid": "x", "wifi_pass": "x", "update_key": run.KEY, "setup_code": "123456", "port": PORT, "guest_dns": PORT + 2, "health_wait": 1, "notice": 6}))
+(d / "data/config.json").write_text(json.dumps({"wifi_ssid": "x", "wifi_pass": "x", "update_key": run.KEY, "setup_code": "123456", "port": PORT, "guest_dns": PORT + 2, "health_wait": 1, "notice": 6, "test": True}))
 import atexit
 P = run.Pico(d); atexit.register(lambda: P.p.poll() is None and P.kill()); P.boot()
 A = call("POST", "/api/register", {"name": "おや", "pw": "secret1", "code": "123456"})["_sid"]
@@ -20,16 +20,21 @@ def put(n, i=0): call("POST", "/api/admin/lane", {"i": i, "stock": n}, A)
 def off(): call("POST", "/api/admin/reboot", {}, A)
 put(1); put(4, 1)
 with sync_playwright() as pw:
-    b = pw.chromium.launch(args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader"])
+    b = pw.chromium.launch(args=["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--host-resolver-rules=MAP 192.168.4.1:80 127.0.0.1:%d" % PORT])
     def user(name, pass_):
         c = b.new_context(viewport={"width": 390, "height": 844}); g = c.new_page(); g.errs = []; g.on("pageerror", lambda e: g.errs.append(str(e)))
         g.goto("http://127.0.0.1:%d/" % PORT); g.wait_for_selector("#hold")
         g.evaluate("""async([n,p])=>{const s=await(await fetch('/api/state')).json();const r=await fetch('/api/login',{method:'POST',headers:{'X-Jihanki':s.token},body:JSON.stringify({name:n,pw:p})});if(!r.ok)throw new Error(await r.text())}""", [name, pass_])
         g.reload(); g.wait_for_selector("#hold"); g.wait_for_function("document.querySelector('#hold span').textContent.includes('長押し')"); return g
     def hold(g):
+        g.bring_to_front(); g.wait_for_function("()=>!document.querySelector('#hold').disabled&&document.querySelector('#got').hidden", timeout=40000)
+        g.evaluate("()=>{window.P=[];for(const k of ['pointerdown','pointerup','pointercancel','blur'])document.querySelector('#hold').addEventListener(k,e=>P.push(k+Math.round(performance.now())));new MutationObserver(()=>P.push('描き直し'+Math.round(performance.now()))).observe(document.querySelector('#shop'),{childList:true})}")
         x = g.locator("#hold").bounding_box(); g.mouse.move(x["x"] + 60, x["y"] + 30); g.mouse.down(); g.wait_for_timeout(900); g.wait_for_function("()=>!document.querySelector('#hold.press')", timeout=20000); g.mouse.up()       # 描画の遅い試験機でも、長押しが終わるまで待つ
     def done(g, ms=60000): g.wait_for_function("()=>localStorage.rsv===undefined&&document.querySelector('#away').hidden", timeout=ms); g.wait_for_timeout(1500)
-    has = lambda g, s, ms=30000: g.wait_for_function("s=>document.body.innerText.includes(s)", arg=s, timeout=ms)
+    _has = lambda g, s, ms: g.wait_for_function("s=>document.body.innerText.includes(s)", arg=s, timeout=ms)
+    def has(g, s, ms=30000):
+        try: _has(g, s, ms)
+        except Exception: print("--- 無い:", s, "/", g.inner_text("body")[:500].replace("\n", "|"), "/", g.evaluate("[document.querySelector('#toast').textContent,document.querySelector('#got').innerText,localStorage.rsv||'',JSON.stringify(window.P||0)]"), sold(), getattr(g, "errs", "")); raise
     a, c = user("おや", "secret1"), user("こども", "secret2")
     off(); has(a, "もうすぐ再起動します"); has(c, "もうすぐ再起動します"); ok(True, "再起動の前に、開いている全員に知らせる")
     hold(a); has(a, "予約しました"); P.p.wait(30); has(c, "再起動しています"); has(c, "あと"); hold(c); has(c, "予約:"); has(a, "再起動しています"); a.wait_for_timeout(700); a.screenshot(path=SHOT / "away.png"); ok(sold() == 0, "再起動中も予約できる")

@@ -26,8 +26,13 @@ class Main:
         n, angle = req.body["n"], req.body["angle"]
         if n not in (0, 1, 2) or isinstance(angle, bool) or not isinstance(angle, int) or not 45 <= angle <= 135:
             raise ApiError("サーボか角度がおかしいです")
+        if self.job and not self.job.done():
+            self.stop()                     # 前の動きをやめて、すぐ次へ。電気を使いすぎないよう、いつも1個だけ
+            for _ in range(20):
+                if not self.a.lock.locked():
+                    break
+                await asyncio.sleep_ms(5)
         self.a.idle()
-        self.stop()                         # 電気を使いすぎないよう、いつも1個だけ
 
         async def hold():
             async with self.a.lock:         # 動かしている間は商品を出さない

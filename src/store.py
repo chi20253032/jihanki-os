@@ -8,7 +8,7 @@ FILE = "data/state.json"
 DEFAULT = {
     "schema": 1,
     "settings": {"name": "おうち自販機", "reg_open": True, "sensor": False, "welcome": 0,
-                 "guest_on": False, "guest_pass": "", "guest_points": 300, "guest_limit": 2, "guest_total": 10, "guest_net": True, "free": True,
+                 "guest_on": False, "guest_pass": "", "guest_points": 300, "guest_limit": 2, "guest_total": 10, "guest_net": True, "guest_pause": False, "free": True,
                  "apps_off": [], "power_min": 60, "theme": "auto"},
     "products": {
         "1": {"name": "ONICHA コーン茶", "price": 150, "size": "L", "temp": "cold", "liquid": "#d79a2b", "label": "#f2c230", "cap": "#3a2a1c"},
@@ -31,6 +31,7 @@ DEFAULT = {
     "next_id": 100,
     "days": {},
     "lane_days": {},        # 列ごとの、日ごとの本数（売り切れ予想に使う）
+    "asks": [],             # 入れてほしい商品のリクエスト
     "seed": 0,              # あとから足した商品を、もう入れたか
     "guest": {"day": "", "total": 0, "dev": {}},
     "pending": None,
@@ -76,6 +77,7 @@ class Store:
                 self.d[k] = json.loads(json.dumps(DEFAULT[k]))
         for k in DEFAULT["settings"]:
             self.d["settings"].setdefault(k, DEFAULT["settings"][k])
+        self.d["settings"]["guest_net"] = True          # ネットはいつもオン。止めるのは1人ずつか、一時停止で
         self.d["settings"]["free"] = True                # ずっと無料。値段と残高は、前の版のために残してあるだけ
         for k, v in self.d["sessions"].items():         # 古い形のログイン情報を引っ越す
             self.d["sess"][k] = v if isinstance(v, dict) else {"u": v, "t": 0, "ip": "", "d": "前からの端末"}

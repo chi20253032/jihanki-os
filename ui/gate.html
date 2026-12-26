@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#04061a"><title>/*TITLE*/</title>
+<style>
+/*STYLE*/
+#gate{position:relative;z-index:1;min-height:100dvh;max-width:480px;margin:auto;display:flex;flex-direction:column;justify-content:flex-end;gap:12px;padding:calc(20px + env(safe-area-inset-top,0px)) 14px calc(20px + env(safe-area-inset-bottom,0px))}
+#gate .sky{flex:1;min-height:30vh;pointer-events:none}#gate .card{border-radius:30px;padding:24px}#gate .card.go{animation:rise .6s cubic-bezier(.2,1.2,.4,1)}
+#gate h1{font-size:29px;font-weight:900;line-height:1.25;margin-bottom:6px}#gate h1:focus{outline:0}#gate ul{padding-left:20px;margin:12px 0 0}#gate .btn.sub.wide{margin-top:10px}
+.dots{display:flex;gap:7px;margin-bottom:14px}.dots i{height:6px;flex:1;border-radius:3px;background:rgba(190,208,255,.25)}.dots .on{background:linear-gradient(90deg,var(--a),var(--b))}
+.nets{max-height:46vh;overflow:auto;margin-top:12px}.nets button{display:flex;align-items:center;gap:12px;width:100%;min-height:54px;border:0;border-top:1px solid var(--line);background:none;text-align:left;font-weight:700;overflow-wrap:anywhere}.nets svg{width:26px;height:26px;flex:none}.nets span{flex:1}
+.spin{width:58px;height:58px;border-radius:50%;border:6px solid rgba(190,208,255,.22);border-top-color:#fff;animation:sp 1s linear infinite;margin:6px auto 14px}@keyframes sp{to{transform:rotate(1turn)}}
+.okc{width:76px;height:76px;margin:0 auto 12px;display:block}.okc path{stroke-dasharray:60;animation:ck .7s .15s both}@keyframes ck{from{stroke-dashoffset:60}}.mid{text-align:center}details.glass{border-radius:24px;padding:4px 20px}details.glass[open]{padding-bottom:18px}
+</style></head><body>
+<canvas id="gl" aria-hidden="true"></canvas>
+<main id="gate"><div class="sky"></div><section class="card glass" id="card"></section><div id="more"></div></main>
+<script>
+/*SCENE*/
+</script><script>
+{
+const $=(s,r=document)=>r.querySelector(s),wait=ms=>new Promise(r=>setTimeout(r,ms)),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+const DEMO=[['ONICHA コーン茶','#d79a2b','#f2c230','#3a2a1c'],['お～いお茶','#a9b83e','#1f7a45','#f4f6f2'],['むぎ茶','#9a4f1c','#c8372d','#f4f6f2'],['ボス カフェオレ','#b98a5e','#e9d9bd','#1d3f86'],['LEMONMADE','#f4e58a','#ffd91f','#f4f6f2']].map(([name,liquid,label,cap])=>({ok:true,p:{name,liquid,label,cap,size:'L'}}));
+let stage=null;try{stage=makeStage($('#gl'))}catch(e){}
+const show=L=>{if(!stage)return;stage.set(L);let i=0;const t=()=>{const [a,b]=stage.accent(L[i].p),h=c=>'#'+c.map(v=>Math.round(Math.min(1,v)*255).toString(16).padStart(2,'0')).join(''),R=document.documentElement.style;R.setProperty('--a',h(a));R.setProperty('--b',h(b));stage.go(i)};t();setInterval(()=>{i=(i+1)%L.length;t()},5200)};
+let token='1';const api=async(p,b)=>{let r;try{r=await fetch('/api/'+p,b?{method:'POST',headers:{'X-Jihanki':token},body:JSON.stringify(b)}:{cache:'no-store'})}catch(e){throw new Error('自販機につながりません。Wi-Fiを確かめてください')}const d=await r.json();if(!r.ok)throw Object.assign(new Error(d.error||'うまくいきませんでした'),{status:r.status});return d};
+const card=(h,f)=>{const C=$('#card');C.classList.remove('go');void C.offsetWidth;C.classList.add('go');C.innerHTML=h;const t=$('h1',C);t.tabIndex=-1;t.focus({preventScroll:true});f&&f(C)};
+const form=(f,fn)=>{f.onsubmit=async e=>{e.preventDefault();const b=$('button:not([type=button])',f),m=$('.err',f);b.disabled=true;m.textContent='';try{await fn(Object.fromEntries(new FormData(f)))}catch(x){m.textContent=x.message}b.disabled=false}};
+const OKC='<svg class="okc" viewBox="0 0 48 48" fill="none" stroke="#5dffb0" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="24" cy="24" r="21" opacity=".35"/><path d="M14 25l7 7 14-15"/></svg>';
+/*APP*/
+}
+</script></body></html>

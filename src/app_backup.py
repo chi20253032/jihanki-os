@@ -35,7 +35,7 @@ class Main:
             json.dump(self.a.snapshot(), f)
         os.rename(path + ".tmp", path)
         self.last = name
-        for d in self.days()[:-KEEP]:
+        for d in [d for d in self.days() if d[0] != "9"][:-KEEP]:      # 「戻す直前」は数に入れない
             os.remove(DIR + "/" + d + ".json")
 
     async def run(self):

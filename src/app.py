@@ -1,6 +1,8 @@
 # 自販機OS 本体：API、商品を出す処理、管理
-import asyncio
 import gc
+gc.collect()                    # 自分を読み込んだときのごみを先に片付け、メモリが細切れになるのを防ぐ
+gc.threshold(24_000)
+import asyncio
 import json
 import os
 import time
@@ -66,6 +68,7 @@ class App:
         self.jobs = 0
         self.busy = ""
         self.going = None               # もうすぐ再起動するとき {"why": 理由, "s": 戻るまでの目安(秒)}
+        self.seen = {}                  # 友達の住所 → 最後に来た時刻
         self.refill = None              # 補充中
         self.idle_s = 0                 # だれも使っていない秒数
         self.nap = False                # おやすみ中
@@ -90,6 +93,7 @@ class App:
         self.token = "%s-%s" % (self.ver["version"], self.ver["build"])
         self.web.token = self.token
         self.web.on_page = self.used
+        self.web.joined = lambda ip: bool(self.at(ip))
         self.web.big = self.big_ok
         self.sudo = {}                  # 管理者パスワードを確認済みの端末 → 期限
         self.notices = []
@@ -106,6 +110,11 @@ class App:
             "POST /api/admin/wifi_spare": (self.wifi_spare, 2),
             "POST /api/guest": (self.guest_join, 0),
             "POST /api/admin/guest": (self.guest_admin, 2),
+            "POST /api/admin/ask": (self.ask_reply, 2),
+            "GET /api/my": (self.my, 1),
+            "POST /api/my": (self.my_set, 1),
+            "POST /api/ask": (self.ask, 1),
+            "POST /api/family": (self.family, 1),
             "GET /api/state": (self.state, 0),
             "POST /api/register": (self.register, 0),
             "POST /api/login": (self.login, 0),
@@ -232,14 +241,14 @@ class App:
             raise ApiError("控えのファイルではないか、壊れています")
         for k in ("products", "lanes", "servos", "users", "next_id", "days"):
             self.d[k] = d[k]
-        for k in ("lane_days", "seed"):
+        for k in ("lane_days", "seed", "asks"):
             if k in d:
                 self.d[k] = d[k]
         arms(self.d)
         for k in self.d["settings"]:
             if k in d["settings"]:
                 self.d["settings"][k] = d["settings"][k]
-        self.d["settings"]["free"] = True
+        self.d["settings"]["free"] = self.d["settings"]["guest_net"] = True
         self.d["sess"].clear()
         self.d["pending"] = None
         self.sudo.clear()
@@ -299,6 +308,12 @@ class App:
             raise ApiError("見つかりません", 404)
         fn, level = route
         uid = self.who(req)
+        if req.guest:
+            if len(self.seen) > 40:
+                self.seen.clear()
+            self.seen[req.ip] = self.k.uptime
+            if any(u.get("blocked") and u.get("ip") == req.ip for u in self.d["users"].values()) or uid and self.d["users"][uid].get("blocked"):
+                raise ApiError("この自販機は使えません。家の人に聞いてください", 403)
         if level and not uid:
             raise ApiError("ログインしてください", 401)
         if level == 2 and not self.d["users"][uid]["admin"]:
@@ -316,7 +331,100 @@ class App:
         out = {"id": uid, "name": u["name"], "balance": u["balance"], "admin": u["admin"], "guest": bool(u.get("guest"))}
         if u.get("guest"):
             out["left"] = self.guest_left(uid, u.get("ip", ""))
+            out["invite"] = bool(u.get("invite"))
+        elif u.get("lim") is not None:
+            out["left"] = self.home_left(u)
+        for k in ("face", "color", "fav", "sound"):
+            out[k] = u.get(k)
+        out["wait"] = u.get("wait", [])
+        out["news"] = [self.d["products"][p]["name"] for p in out["wait"] if p in self.d["products"] and any(x["p"] == p and self.sellable(i) for i, x in enumerate(self.d["lanes"]))]
         return out
+
+    def home_left(self, u):
+        """家族の、今日あと何本か"""
+        d = u.get("dn") or {}
+        return max(0, u["lim"] - (d.get("n", 0) if d.get("d") == today() else 0))
+
+    def at(self, ip):
+        """その住所でつないでいる、ログイン済みの人"""
+        for i, u in self.d["users"].items():
+            if ip and u.get("ip") == ip and not u.get("out") and not u.get("blocked"):
+                return i
+        return None
+
+    def net(self, uid):
+        """その人のネットを、今の決まりに合わせて出す・止める"""
+        u = self.d["users"][uid]
+        if u.get("ip"):
+            self.guest.allow(u["ip"], not (u.get("net_off") or u.get("blocked") or u.get("out") or self.d["settings"]["guest_pause"]))
+
+    # ===== 自分のこと =====
+    async def my(self, req, uid):
+        u = self.d["users"][uid]
+        m = u.get("mon") or {}
+        c = u.get("cnt") or {}
+        return {"month": m.get("n", 0) if m.get("m") == today()[:7] else 0, "top": sorted(([n, k] for k, n in c.items()), reverse=True)[:3],
+                "asks": [x for x in self.d["asks"] if x["u"] == uid]}
+
+    async def my_set(self, req, uid):
+        u = self.d["users"][uid]
+        b = req.body
+        if "face" in b:
+            u["face"] = text(b["face"], 4, "アイコン")
+        if "color" in b:
+            u["color"] = color(b["color"])
+        if "sound" in b:
+            u["sound"] = bool(b["sound"])
+        if "fav" in b:
+            if b["fav"] is not None and b["fav"] not in self.d["products"]:
+                raise ApiError("その商品はありません", 404)
+            u["fav"] = b["fav"]
+        if "wait" in b:
+            w = [p for p in u.get("wait", []) if p != b["wait"] and p in self.d["products"]]
+            u["wait"] = (w + [b["wait"]])[-6:] if b.get("on") and b["wait"] in self.d["products"] else w
+        self.st.save()
+        return {"me": self.me(uid)}
+
+    async def ask(self, req, uid):
+        t = text(req.body["text"], 30, "商品の名前")
+        a = self.d["asks"]
+        if sum(1 for x in a if x["u"] == uid and not x["st"]) >= 3:
+            raise ApiError("返事を待っているリクエストが3つあります", 409)
+        while len(a) >= 30:
+            old = [x for x in a if x["st"]] or a
+            a.remove(old[0])
+        a.append({"id": self.st.new_id(), "t": now(), "u": uid, "n": self.d["users"][uid]["name"], "x": t, "st": ""})
+        self.st.save()
+        return {"ok": True}
+
+    async def ask_reply(self, req, uid):
+        for x in self.d["asks"]:
+            if x["id"] == req.body["id"]:
+                if req.body["st"] not in ("yes", "no", "del"):
+                    raise ApiError("返事の形がおかしいです")
+                if req.body["st"] == "del":
+                    self.d["asks"].remove(x)
+                else:
+                    x["st"] = req.body["st"]
+                self.st.save()
+                return {"ok": True}
+        raise ApiError("そのリクエストはもうありません", 404)
+
+    async def family(self, req, uid):
+        """管理者がOKした友達が、自分でパスワードを決めて家族アカウントになる"""
+        u = self.d["users"][uid]
+        if not u.get("guest") or not u.get("invite"):
+            raise ApiError("管理者のOKが必要です", 403)
+        ip = u.get("ip", "")
+        await self.set_pw(uid, str(req.body["pw"]))
+        if uid not in self.d["users"]:
+            raise ApiError("アカウントがなくなりました", 409)
+        for k in ("guest", "invite", "used", "extra"):
+            u.pop(k, None)
+        u["ip"] = ip
+        self.open_session(req, uid)
+        self.k.log("info", "家族になりました: " + u["name"])
+        return {"me": self.me(uid)}
 
     # ===== 友達 =====
     def guest_day(self):
@@ -351,7 +459,7 @@ class App:
     def guest_rebind(self):
         """友達Wi-Fiを出し直すと番号が配り直されるので、ひも付けを外す"""
         for u in self.d["users"].values():
-            if u.get("guest"):
+            if "ip" in u:
                 u["ip"] = ""
         self.d["guest"]["dev"] = {}
 
@@ -360,13 +468,14 @@ class App:
         if not req.guest or not s["guest_on"]:
             raise ApiError("友達Wi-Fiにつないでから開いてください", 403)
         name = text(req.body["name"], 16, "名前")
+        dev = device(req.headers.get("user-agent", ""))
         self.idle()
         self.guest_day()
         users = self.d["users"]
         uid = me if me in users and users[me].get("guest") else None    # 入り直しても、さっきの続きから
         if uid is None:
             for i, u in users.items():
-                if u.get("guest") and u["ip"] == req.ip:
+                if u.get("guest") and u["ip"] == req.ip and u.get("dev", dev) == dev:      # 番号が別のスマホに配り直されたときは、別の人
                     uid = i
         elif users[uid]["ip"] != req.ip:
             users[uid]["ip"] = req.ip
@@ -385,10 +494,17 @@ class App:
             uid = self.st.new_id()
             users[uid] = {"name": name, "salt": "", "hash": "", "admin": False, "guest": True, "ip": req.ip,
                           "used": 0, "extra": 0, "balance": s["guest_points"]}
-        self.guest.allow(req.ip, True)
+        u = users[uid]
+        for v in users.values():        # 同じ番号を使っていた前の人とは切り離す
+            if v is not u and v.get("ip") == req.ip:
+                v["ip"] = ""
+        u["dev"] = dev
+        u["out"] = False
+        u.setdefault("since", now())
+        self.net(uid)
         self.open_session(req, uid)
-        self.k.log("info", "友達: %s" % users[uid]["name"])
-        return {"me": self.me(uid), "net": bool(self.guest.relay.ok and s["guest_net"])}
+        self.k.log("info", "友達: %s" % u["name"])
+        return {"me": self.me(uid), "net": self.guest.relay.ok}
 
     async def guest_admin(self, req, uid):
         self.idle()
@@ -399,13 +515,10 @@ class App:
                 s[k] = None if b[k] is None else number(b[k], 0, hi, what)
         if "guest_points" in b:
             s["guest_points"] = number(b["guest_points"], 0, 9999, "最初のポイント")
-        if "guest_net" in b:
-            s["guest_net"] = bool(b["guest_net"])
-            self.guest.reset()
-            if s["guest_net"]:
-                for u in self.d["users"].values():
-                    if u.get("guest"):
-                        self.guest.allow(u["ip"], True)
+        if "pause" in b:
+            s["guest_pause"] = bool(b["pause"])
+            for i in self.d["users"]:
+                self.net(i)
         if "guest_on" in b:
             s["guest_on"] = bool(b["guest_on"])
         if b.get("new_pass") or not s["guest_pass"]:
@@ -487,10 +600,21 @@ class App:
             raise ApiError("名前かパスワードがちがいます", 403)
         self.fails.pop(name, None)
         self.guard.good(req.ip)
+        if req.guest:                   # 友達Wi-Fiから家族アカウントで入った
+            for v in self.d["users"].values():
+                if v.get("ip") == req.ip:
+                    v["ip"] = ""
+            u["ip"] = req.ip
+            u["dev"] = device(req.headers.get("user-agent", ""))
+            u["out"] = False
+            self.net(uid)
         self.open_session(req, uid)
         return {"me": self.me(uid)}
 
-    async def logout(self, req, _):
+    async def logout(self, req, uid):
+        if req.guest and uid:
+            self.d["users"][uid]["out"] = True      # 名前を入れ直すまで、勝手に入り直さない
+            self.net(uid)
         self.d["sess"].pop(crypt.sha(req.session())[:32], None)
         self.st.save()
         req.cookie = "sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
@@ -532,20 +656,25 @@ class App:
             self.guest_day()
             uid = uid if uid in self.d["users"] else None
         isg = uid and self.d["users"][uid].get("guest")
-        if isg and req.guest and not self.d["users"][uid]["ip"]:
+        if uid and req.guest and not self.d["users"][uid].get("ip") and not self.at(req.ip):
             self.d["users"][uid]["ip"] = req.ip
-            self.guest.allow(req.ip, True)
+            self.net(uid)
+        known = None
+        if req.guest and not uid:
+            k = self.at(req.ip)
+            if k and self.d["users"][k].get("guest") and self.d["users"][k].get("dev") == device(req.headers.get("user-agent", "")):
+                known = self.d["users"][k]["name"]
         out = []
         for i, lane in enumerate(self.d["lanes"]):
             p = self.d["products"].get(lane["p"])
             if p:
                 p = dict(p)
                 p["price"] = 0
-            out.append({"i": i, "p": p, "stock": lane["stock"], "on": lane["on"],
+            out.append({"i": i, "id": lane["p"], "p": p, "stock": lane["stock"], "on": lane["on"],
                         "ok": self.sellable(i) and not (isg and not lane.get("guest", True))})
         return {"name": self.d["settings"]["name"], "nap": self.nap, "theme": self.d["settings"]["theme"], "busy": self.busy or ("refill" if self.refill else ""), "going": self.going, "boot": self.boot_id, "lanes": out, "me": self.me(uid),
                 "version": self.ver["version"], "token": self.token, "reg": self.d["settings"]["reg_open"],
-                "guest": req.guest, "limit": self.d["settings"]["guest_limit"],
+                "known": known, "guest": req.guest, "limit": self.d["settings"]["guest_limit"],
                 "first": not any(u["admin"] for u in self.d["users"].values())}
 
     async def result(self, req, uid):
@@ -562,6 +691,18 @@ class App:
         v[1] += pts
         while len(days) > 14:
             days.pop(min(days))
+
+    def count_user(self, u, name):
+        """その人の今月の本数、今日の本数、よくもらう商品"""
+        t = today()
+        if t[0] == "2":
+            for k, v, n in (("mon", "m", t[:7]), ("dn", "d", t)):
+                x = u.get(k) or {}
+                u[k] = {v: n, "n": (x.get("n", 0) if x.get(v) == n else 0) + 1}
+        c = u.setdefault("cnt", {})
+        c[name] = c.get(name, 0) + 1
+        if len(c) > 12:
+            c.pop(min(c, key=lambda k: c[k] if k != name else 1 << 30))
 
     async def buy(self, req, uid):
         i = number(req.body["lane"], 0, 5, "列")
@@ -595,6 +736,8 @@ class App:
                     raise ApiError("今日の分は終わりです。また明日！", 409)
             if u["balance"] < price:
                 raise ApiError("ポイントが足りません", 409)
+            elif u.get("lim") is not None and not self.home_left(u):
+                raise ApiError("今日の分は終わりです。また明日！", 409)
             if self.d["settings"]["sensor"] and self.hw.blocked():
                 raise ApiError("取り出し口に何か残っています。取ってから、もう一度押してください", 409)
             if self.d["pending"]:
@@ -625,6 +768,7 @@ class App:
                         g["total"] += 1
                         g["dev"][dev] = g["dev"].get(dev, 0) + 1
                     self.count_day(1, price)
+                    self.count_user(u, pname)
                     self.apps.event("sold", i)
                     r = {"ok": True, "msg": pname + "が出ました", "balance": u["balance"]}
                 else:
@@ -678,7 +822,8 @@ class App:
         return {
             "products": self.d["products"], "lanes": self.d["lanes"], "servos": self.d["servos"],
             "settings": self.d["settings"], "pending": self.d["pending"],
-            "users": [{"id": i, "name": u["name"], "balance": u["balance"], "admin": u["admin"], "guest": bool(u.get("guest")),
+            "asks": self.d["asks"], "users": [{"id": i, "name": u["name"], "admin": u["admin"], "face": u.get("face"), "color": u.get("color"), "lim": u.get("lim"), "ip": u.get("ip", ""), "dev": u.get("dev", ""), "since": u.get("since", 0),
+                       "kb": int(u.get("kb", 0)), "net_off": bool(u.get("net_off")), "blocked": bool(u.get("blocked")), "out": bool(u.get("out")), "invite": bool(u.get("invite")), "guest": bool(u.get("guest")),
                        "used": u.get("used", 0), "left": self.guest_left(i, u.get("ip", "")) if u.get("guest") else None} for i, u in self.d["users"].items()],
             "guest": {"up": self.guest.up, "error": self.guest.error, "ssid": portal.SSID, "relay": self.guest.relay.ok, "old": portal.OLD_RELAY, "total": self.d["guest"]["total"],
                       "traffic": self.guest.relay.stats()},
@@ -815,6 +960,25 @@ class App:
             if not users[t].get("guest"):
                 raise ApiError("友達アカウントだけです")
             users[t]["extra"] = users[t].get("extra", 0) + 1
+        elif act in ("net", "block"):
+            if users[t]["admin"]:
+                raise ApiError("管理者は止められません")
+            k = "net_off" if act == "net" else "blocked"
+            users[t][k] = not users[t].get(k)
+            self.net(t)
+        elif act == "rename":
+            n = text(b["name"], 16, "名前")
+            if self.find(n) not in (None, t):
+                raise ApiError("その名前はもう使われています", 409)
+            users[t]["name"] = n
+        elif act == "limit":
+            if users[t].get("guest"):
+                raise ApiError("友達の本数は「友達Wi-Fi」で決めます")
+            users[t]["lim"] = None if b["n"] is None else number(b["n"], 0, 20, "1日の本数")
+        elif act == "family":
+            if not users[t].get("guest"):
+                raise ApiError("友達アカウントだけです")
+            users[t]["invite"] = not users[t].get("invite")
         elif act == "admin":
             if users[t].get("guest"):
                 raise ApiError("友達アカウントは管理者にできません")
@@ -825,7 +989,7 @@ class App:
             if users[t]["admin"] and admins == 1:
                 raise ApiError("最後の管理者は消せません", 409)
             self.drop_sessions(t)
-            if users[t].get("guest"):
+            if users[t].get("ip"):
                 self.guest.allow(users[t]["ip"], False)
             users.pop(t)
         elif act == "password":

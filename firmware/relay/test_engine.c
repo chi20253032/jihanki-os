@@ -48,5 +48,10 @@ int main(void) {
     OK(OUT(17, C, 3, W, 9, 0, 8, 80000) == NAPT_FWD, "古い通信は片付く");
     srand(1); for (int i = 0; i < 300000; i++) { int l = rand() % 80; for (int j = 0; j < l; j++) b[j] = rand(); if (l > 19) { b[0] = 0x45; if (i & 1) { uint32_t a = A(i & 2 ? C : W); memcpy(b + 12, &a, 4); } if (i & 4) { uint32_t a = A(S); memcpy(b + 16, &a, 4); } if (i & 8) b[9] = 6; } uint8_t *x = malloc(l + 1); memcpy(x, b, l); i & 1 ? napt_out(&N, x, l, i) : napt_in(&N, x, l, i); free(x); }
     OK(1, "でたらめな通信30万個でも壊れない");
+    napt_allow(&N, A("192.168.4.17"), 0); OK(OUT(17, "192.168.4.17", 1, W, 9, 0, 8, 90000) == NAPT_DROP && OUT(17, C, 3, W, 9, 0, 8, 90000) == NAPT_FWD, "1人だけ止めても、ほかの人は使える");
+    napt_allow(&N, A("192.168.4.17"), 1); uint32_t c0 = 0, c1 = 0; for (int k = 0; k < 2; k++) for (int i = 0; i < NAPT_CLIENTS; i++) { if (N.ok[i] == A(C)) { if (k) c1 = N.cb[i] - c0; else { c0 = N.cb[i]; OUT(17, C, 3, W, 9, 0, 100, 90001); } } }
+    OK(c1 == 128, "1人ずつの通信量を数える");
+    char q[20]; for (int i = 20; i < 40; i++) { sprintf(q, "192.168.4.%d", i); napt_allow(&N, A(q), 1); OUT(17, q, 3, W, 9, 0, 8, 90002 + i); OUT(17, C, 3, W, 9, 0, 8, 90002 + i); }
+    OK(OUT(17, C, 3, W, 9, 0, 8, 90100) == NAPT_FWD && OUT(17, "192.168.4.39", 3, W, 9, 0, 8, 90100) == NAPT_FWD && OUT(17, "192.168.4.20", 3, W, 9, 0, 8, 90100) == NAPT_DROP, "満員なら、使っていない人から入れ替わる");
     napt_allow(&N, A(C), 0); OK(OUT(6, C, 5000, W, 443, 2, 0, 1) == NAPT_DROP, "切断したら出られない");
     printf("全部OK（%d項目）\n", n); return 0; }

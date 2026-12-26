@@ -6,11 +6,14 @@ from kernel import now
 
 class Main:
     title = "友達Wi-Fiの記録"
-    about = "混み具合と、止まった理由を残します"
+    about = "だれがつないでいるか、通信量、混み具合を残します"
 
     def __init__(self, a):
         self.a = a
         self.rows = []
+        self.last = {}
+        self.who = {}
+        self.n = 0
 
     def routes(self):
         return {}
@@ -27,11 +30,35 @@ class Main:
         r["speed"] = max(0, r["kb"] - last["kb"]) * 8 // 300 if last else 0      # だいたいのkbps
         self.rows = (self.rows + [r])[-36:]
 
+    def count(self):
+        """1人ずつの通信量を足す（保存は、ほかの保存のついで）"""
+        a = self.a
+        c = a.guest.relay.clients()
+        for uid, u in a.d["users"].items():
+            ip = u.get("ip")
+            if not ip:
+                self.who.pop(uid, None)
+                continue
+            n, s = c.get(ip, (0, None))
+            old = self.last.get(ip, 0)
+            u["kb"] = u.get("kb", 0) + (n - old if n >= old else n) / 1024
+            web = a.seen.get(ip)
+            if web is not None:
+                w = a.k.uptime - web
+                s = w if s is None else min(s, w)
+            self.who[uid] = s
+        self.last = {ip: v[0] for ip, v in c.items()}
+
     async def run(self):
+        step = self.a.cfg.get("friends_step", 300)
         while True:
-            await asyncio.sleep(self.a.cfg.get("friends_step", 300))
+            await asyncio.sleep(min(5, step))
+            self.n += min(5, step)
             if self.a.guest.up:
-                self.take()
+                self.count()
+                if self.n >= step:
+                    self.n = 0
+                    self.take()
 
     def info(self):
-        return self.rows
+        return {"rows": self.rows, "who": self.who}

@@ -1,0 +1,8 @@
+/* 友達Wi-Fiのログイン専用画面。つなぐとスマホが自動で開く */
+let S;
+const done=()=>card(`<div class="mid">${OKC}<h1>ログインできました</h1><p>${/iPhone|iPad|Mac/.test(navigator.userAgent)?'右上の「完了」を押すと、この画面が閉じます。':'この画面は自動で閉じます。閉じなければ、戻るボタンを押してください。'}</p><p style="margin-top:12px">自販機は、貼ってある2つ目のQRか、ブラウザで <b>192.168.4.1</b> を開くと使えます。</p></div>`);
+const finish=()=>location.replace('/login?ok='+Date.now());       /* 開き直すと、スマホが完了したかを確かめ直す */
+const start=()=>card(`<h1>${esc(S.name)}のWi-Fi</h1><p>名前を入れると、ネットと自販機が使えます。</p><form><label>なまえ<input name="name" maxlength="16" required autocomplete="nickname"></label><ul>${S.limit==null?'':`<li>1日にもらえるのは${S.limit}本までです</li>`}<li>名前、もらった記録、通信量が自販機に残ります</li><li>人に迷惑をかける使い方はしないでください</li></ul><p class="err" role="alert"></p><button class="btn wide">同意してはじめる</button></form><button class="btn sub wide" id="ac">アカウントを持っている人</button>`,C=>{form($('form',C),async d=>{await api('guest',d);finish()});$('#ac').onclick=account});
+const account=()=>card(`<h1>アカウントで入る</h1><form><label>名前<input name="name" maxlength="16" required autocomplete="username"></label><label>パスワード<input name="pw" type="password" required autocomplete="current-password"></label><p class="err" role="alert"></p><button class="btn wide">ログイン</button></form><button class="btn sub wide" id="bk">戻る</button>`,C=>{form($('form',C),async d=>{await api('login',d);finish()});$('#bk').onclick=start});
+(async()=>{for(;;){try{S=await api('state');break}catch(e){if(e.status===403)return card(`<h1>使えません</h1><p>${esc(e.message)}</p>`);card(`<h1>つないでいます</h1><p>${esc(e.message)}</p>`);await wait(2000)}}
+ token=S.token;const L=S.lanes.filter(l=>l.p);show(L.length?L:DEMO);S.me||S.known?done():start()})();

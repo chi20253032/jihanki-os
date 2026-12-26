@@ -24,6 +24,19 @@ def save_config(cfg):
     os.rename(CONFIG + ".tmp", CONFIG)
 
 
+def wipe(d, keep=""):
+    """中のフォルダごと消す"""
+    for n in os.listdir(d):
+        p = d + "/" + n
+        if n == keep:
+            continue
+        if os.stat(p)[0] & 0x4000:
+            wipe(p)
+            os.rmdir(p)
+        else:
+            os.remove(p)
+
+
 def request_setup(note):
     """次の起動で設定モードに入る"""
     with open(REASK, "w") as f:
@@ -40,6 +53,7 @@ class Setup:
         self.has_admin = any(u["admin"] for u in self.store.d["users"].values())
         self.status = {"state": "", "ip": ""}
         self.nets = []
+        self.sig = {}
         try:
             os.stat(REASK)
             with open(REASK) as f:
@@ -52,7 +66,7 @@ class Setup:
 
     async def dispatch(self, req):
         if req.method == "GET" and req.path == "/api/setup":
-            return {"nets": self.nets, "has_admin": self.has_admin, "status": self.status, "note": self.note, "can_back": self.can_back()}
+            return {"nets": self.nets, "sig": self.sig, "has_admin": self.has_admin, "status": self.status, "note": self.note, "can_back": self.can_back()}
         if req.method == "POST" and req.path == "/api/setup":
             return await self.submit(req.body)
         if req.method == "POST" and req.path == "/api/rescue":
@@ -81,9 +95,7 @@ class Setup:
                 pass
             why = "前の版に戻しました"
         elif what == "erase":
-            for n in os.listdir("data"):
-                if n != "boot.json":
-                    os.remove("data/" + n)
+            wipe("data", "boot.json")
             why = "初期化しました"
         else:
             raise ApiError("操作がおかしいです")
@@ -205,6 +217,7 @@ class Setup:
                 if name and n[3] > found.get(name, -999):
                     found[name] = n[3]
             self.nets = sorted(found, key=lambda k: -found[k])[:15]
+            self.sig = {k: found[k] for k in self.nets}
         except (OSError, ValueError, UnicodeError) as e:
             print("scan:", repr(e))
         self.start_ap()

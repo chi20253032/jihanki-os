@@ -1,5 +1,6 @@
 # Webサーバー
 import asyncio
+import gc
 import json
 import os
 
@@ -38,6 +39,16 @@ class Request:
         return ""
 
 
+APPLE = b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"
+PROBES = {          # スマホが「もうログインしたか」を確かめに来る場所と、完了の返事
+    "/generate_204": (204, b""), "/gen_204": (204, b""),
+    "/hotspot-detect.html": (200, APPLE), "/library/test/success.html": (200, APPLE),
+    "/connecttest.txt": (200, b"Microsoft Connect Test"), "/ncsi.txt": (200, b"Microsoft NCSI"),
+    "/success.txt": (200, b"success\n"),
+    "/canonical.html": (200, b'<meta http-equiv="refresh" content="0;url=https://support.mozilla.org/kb/captive-portal"/>'),
+}
+
+
 class Probe:
     def __init__(self, target):
         self.data = b"GET " + target.encode() + b" HTTP/1.1\r\nHost: self\r\n\r\n"
@@ -68,6 +79,7 @@ class Server:
         self.guard = None
         self.on_page = None         # 画面を開いた人がいたら呼ぶ
         self.token = "1"            # 画面の版。古い画面からの操作を断る
+        self.joined = lambda ip: False      # その友達は、もう「はじめる」を済ませたか
         self.big = None             # 大きい内容（復元）を受け取ってよいか決める関数
         self.test = False           # テスト用：ヘッダーで友達Wi-Fiのふりをする
 
@@ -132,15 +144,31 @@ class Server:
         if self.guard and not self.guard.hit(req.ip):
             return await self._json(w, 429, {"error": "アクセスが多すぎるか、まちがいが続いたので、しばらく止めています"})
         req.guest = req.ip.startswith("192.168.4.") and not self.catch
-        if req.guest and not req.path.startswith("/api/") and (req.path != "/" or req.headers.get("host", "") != "192.168.4.1"):
-            w.write(b"HTTP/1.1 302 Found\r\nLocation: http://192.168.4.1/\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        if req.guest and not req.path.startswith("/api/") and (req.path not in ("/", "/login") or req.headers.get("host", "") != "192.168.4.1"):
+            done = self.joined(req.ip)
+            if done and req.path in PROBES:
+                code, body = PROBES[req.path]
+                w.write(b"HTTP/1.1 %d OK\r\nContent-Type: text/%s\r\nCache-Control: no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (code, b"html" if body[:1] == b"<" else b"plain", len(body)) + body)
+                return await w.drain()
+            w.write(b"HTTP/1.1 302 Found\r\nLocation: http://192.168.4.1/" + (b"" if done else b"login") + b"\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             return await w.drain()
         size = int(req.headers.get("content-length", "0"))
         if size < 0 or size > 4096 and not (size <= 60_000 and self.big and self.big(req)):
             return await self._json(w, 400, {"error": "送った内容が大きすぎます"})
         if len(raw) < size:
-            raw += await asyncio.wait_for(r.readexactly(size - len(raw)), 20)
-        raw = raw[:size]
+            gc.collect()
+            buf = bytearray(size)               # 大きい控えでも、つなぎ合わせの写しを作らない
+            buf[:len(raw)] = raw
+            at = len(raw)
+            while at < size:
+                c = await asyncio.wait_for(r.read(min(1024, size - at)), 20)
+                if not c:
+                    raise EOFError
+                buf[at:at + len(c)] = c
+                at += len(c)
+            raw = buf
+        else:
+            raw = raw[:size]
         if not req.path.startswith("/api/"):
             return await self._page(req, w)
         try:
@@ -171,12 +199,12 @@ class Server:
         await w.drain()
 
     async def _page(self, req, w):
-        if req.method != "GET" or not (self.catch or req.path in ("/", "/index.html")):
+        if req.method != "GET" or not (self.catch or req.path in ("/", "/index.html") or req.guest and req.path == "/login"):
             w.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             return await w.drain()
         if self.on_page:
             self.on_page()
-        path = self.root + "/www/" + self.file + ".html.gz"
+        path = self.root + "/www/" + ("login" if req.path == "/login" and not self.catch else self.file) + ".html.gz"
         w.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Encoding: gzip\r\nCache-Control: no-cache\r\nX-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % os.stat(path)[6]).encode())
         buf = bytearray(1460)
         mv = memoryview(buf)

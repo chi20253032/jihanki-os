@@ -3,3 +3,4 @@ release/
 __pycache__/
 *.pyc
 demo/
+firmware/relay/engine/build/

@@ -52,6 +52,12 @@ class Relay:
             return None
         return list(relay_engine.stats(time.ticks_ms())) + list(netrelay.stats())
 
+    def clients(self):
+        """{住所: (通信量, 最後に使ってからの秒数)}"""
+        if not self.buf or not hasattr(relay_engine, "clients"):
+            return {}
+        return {"%d.%d.%d.%d" % tuple(ip): (n, s) for ip, n, s in relay_engine.clients(time.ticks_ms())}
+
 
 def new_pass():
     out = ""
@@ -108,7 +114,7 @@ class Guest:
         return p[:2] == ["192", "168"] and p[2] in ("4", "5", "6", "7")
 
     def allow(self, ip, yes):
-        if self.up and (self.s["guest_net"] or not yes):
+        if self.up:
             self.relay.allow(ip, yes)
 
     def reset(self):

@@ -4,6 +4,7 @@
 #   routes()  {"GET /api/admin/x": (関数, 2)}    run()  ずっと動く仕事（無ければ書かない）
 #   info()    管理画面に渡す情報                 alerts()  お知らせの文の一覧
 #   sold(i)   1本出たとき                       stop()  オフにするときの片付け（要るときだけ）
+import gc
 import sys
 
 LIST = ("stock", "build", "backup", "night", "power", "check", "friends")
@@ -19,6 +20,7 @@ class Apps:
         for name in LIST:
             row = {"id": name, "title": name, "about": "", "on": False, "error": ""}
             self.rows.append(row)
+            gc.collect()
             try:
                 m = __import__("app_" + name).Main
                 row["title"] = m.title
