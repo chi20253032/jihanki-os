@@ -93,7 +93,7 @@ def main():
             super().do_GET()
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
     (d / "data/config.json").write_text(json.dumps({"wifi_ssid": "x", "wifi_pass": "x", "update_key": KEY, "setup_code": "123456", "port": PORT, "test": True, "guest_dns": PORT + 1,
-        "health_wait": 1, "base_wait": 1, "old_wait": 2, "base_health": 2, "update_url": "http://127.0.0.1:%d/" % srv.server_port}))
+        "health_wait": 1, "base_wait": 1, "notice": 1, "old_wait": 2, "base_health": 2, "update_url": "http://127.0.0.1:%d/" % srv.server_port}))
     def entry(n, kind="G", bad=False):
         b = image(n, kind); p = "base/x-%d.bin" % n; (rel / p).write_bytes(b)
         e = {"n": n, "size": len(b), "sha256": hashlib.sha256(b).hexdigest(), "path": p}

@@ -52,9 +52,17 @@ dialog{border:1px solid var(--line);border-radius:28px;padding:0;width:min(440px
 ::view-transition-old(root){animation:vo .22s ease-in both}::view-transition-new(root){animation:vn .42s cubic-bezier(.2,1,.3,1) both}@keyframes vo{to{opacity:0;transform:scale(.97)}}@keyframes vn{from{opacity:0;transform:scale(1.03)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after,::view-transition-old(root),::view-transition-new(root){animation:none!important;transition:none!important}}
 #poster{display:none}@media print{html,body{background:#fff}body>*{display:none!important}#poster{display:block!important;color:#000;text-align:center;padding:8mm}#poster h1{font-size:44pt;font-weight:900}#poster h2{font-size:22pt;margin:4mm}#poster .qr{width:95mm}#poster p{font-size:15pt}#poster hr{margin:8mm 0;border:1px solid #000}#poster div{display:flex;align-items:center;justify-content:center;gap:8mm;text-align:left}#poster div .qr{width:42mm;margin:0}}
+
+#away{position:fixed;z-index:9;top:calc(74px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);width:min(420px,calc(100% - 28px));border-radius:24px;padding:14px 16px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;animation:rise .5s cubic-bezier(.2,1.2,.4,1)}#away[hidden]{display:none}
+#away h2{font-size:17px;margin:0}#away p{font-size:13px;margin:2px 0 0;font-variant-numeric:tabular-nums}#away .grow{flex:1;min-width:0}
+#away .rs{flex-basis:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid var(--line);padding-top:10px;margin-top:4px;font-size:14px}#away .rs .btn{min-height:44px;padding:0 16px;margin:0}
+.ring{width:46px;height:46px;border-radius:50%;flex:none;display:grid;place-items:center;background:conic-gradient(var(--a),var(--b) calc(var(--q)*360deg),rgba(255,255,255,.14) 0);transition:--q .5s;animation:turn 1.6s linear infinite}.ring i{width:34px;height:34px;border-radius:50%;background:#0b1030}.ring.away{animation:none}.ring.away i{animation:pulse 1.6s ease-in-out infinite}
+@keyframes turn{to{transform:rotate(1turn)}}@keyframes pulse{50%{transform:scale(.72)}}
+.n321{font-size:72px!important;font-weight:900;line-height:1.1;margin:0;font-variant-numeric:tabular-nums}
 </style></head><body>
 <canvas id="gl" aria-hidden="true"></canvas>
 <div id="net" hidden role="alert">自販機につながりません。スマホのWi-Fiが切り替わっていないか確認してください</div>
+<section id="away" class="glass" aria-label="自販機の状態" hidden></section>
 <main id="shop"></main><main id="page" class="page" hidden></main>
 <div id="got" hidden></div><nav id="nav" class="glass" aria-label="画面の切り替え"></nav>
 <dialog id="dlg"></dialog><div id="toast" role="status" hidden></div><div id="welcome" hidden></div>
@@ -159,7 +167,7 @@ return {st,set(items){st.items=items;st.to=Math.max(0,Math.min(items.length-1,st
 {
 const $=(s,r=document)=>r.querySelector(s),wait=ms=>new Promise(r=>setTimeout(r,ms));
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
-let token='';const raw=async(path,body)=>{let r;try{r=await fetch('/api/'+path,body?{method:'POST',headers:{'X-Jihanki':token||'?'},body:JSON.stringify(body)}:{cache:'no-store'})}catch(e){throw new Error('自販機につながりません')}
+let token='';const raw=async(path,body)=>{let r;const C=path==='state'?new AbortController:null,T=C&&setTimeout(()=>C.abort(),6000);try{r=await fetch('/api/'+path,body?{method:'POST',headers:{'X-Jihanki':token||'?'},body:JSON.stringify(body)}:{cache:'no-store',signal:C?C.signal:undefined})}catch(e){throw new Error('自販機につながりません')}finally{clearTimeout(T)}
  const d=await r.json();if(!r.ok)throw Object.assign(new Error(d.error||'うまくいきませんでした'),{status:r.status});return d};
 /* 古い画面は読み直し、管理の変更にはパスワードを聞いてからもう一度送る */
 const api=window.demoApi||(async(path,body)=>{try{return await raw(path,body)}catch(e){if(e.status===426){toast('新しい画面に変わりました。読み直します');setTimeout(()=>location.reload(),1200);throw e}
@@ -195,7 +203,30 @@ const day=t=>{if(!t)return '時刻なし';const d=new Date(t*1000);return `${d.g
 const TEMP={cold:'つめた～い',hot:'あったか～い',room:'常温'};
 
 /* 自販機の画面 */
-async function refresh(force){try{const s=await api('state');$('#net').hidden=true;if(token&&s.token&&s.token!==token)return location.reload();token=s.token||'';const j=JSON.stringify(s);S=s;if((force||j!==last)&&!selling){last=j;draw()}}catch(e){const n=$('#net');n.textContent=e.status?'自販機からの返事: '+e.message:'自販機につながりません。スマホのWi-Fiが切り替わったか、自販機のアドレスが変わったかもしれません';n.hidden=false}}
+async function refresh(force){try{const s=await api('state');if(token&&s.token&&s.token!==token)return location.reload();token=s.token||'';const j=JSON.stringify(s),was=away.mode;S=s;online(s);if((force||j!==last||was!==away.mode)&&!selling){last=j;draw()}await release()}catch(e){if(!S||e.status){const n=$('#net');n.textContent=e.status?'自販機からの返事: '+e.message:'自販機につながりません。スマホのWi-Fiが切り替わったか、自販機のアドレスが変わったかもしれません';n.hidden=false}else offline()}}
+
+/* 再起動と予約。soon=もうすぐ止まる / away=再起動中 / lost=急につながらない */
+const away={mode:'',since:0,why:'',secs:30,miss:0,boot:''};
+let counting=false,rsv=null;try{rsv=JSON.parse(localStorage.rsv||'null')}catch(e){}
+const keep=r=>{rsv=r;try{r?localStorage.rsv=JSON.stringify(r):localStorage.removeItem('rsv')}catch(e){}};
+const reload=()=>{try{const t=localStorage.rsv;rsv=t?JSON.parse(t):null}catch(e){}return rsv};
+const booking=()=>!!away.mode||!!S&&S.busy==='update';
+function online(s){$('#net').hidden=true;away.miss=0;const back=away.mode==='away'||away.mode==='lost';if(back&&s.boot&&s.boot!==away.boot)toast('自販機が戻りました');away.boot=s.boot||'';
+ if(s.going){if(away.mode!=='soon')away.since=Date.now();away.mode='soon';away.why=s.going.why;away.secs=s.going.s}else away.mode='';panel()}
+function offline(){const old=away.mode;away.miss++;if(away.mode==='soon'){away.mode='away';away.since=Date.now()}else if(!away.mode&&away.miss>1){away.mode='lost';away.since=Date.now()}else if(!away.mode)return;panel();if(old!==away.mode&&view==='shop'&&!selling&&S)pick(sel0,true)}
+function panel(){const E=$('#away'),m=away.mode,r=rsv;if(counting||!m&&!r){E.hidden=true;return}E.hidden=false;const t=(Date.now()-away.since)/1000,left=Math.max(0,Math.ceil(away.secs-t)),stuck=(m==='away'||m==='lost')&&t>150;
+ const h=stuck?'まだ戻りません':m==='soon'?'もうすぐ再起動します':m==='away'?'再起動しています':m==='lost'?'つなぎ直しています':'予約があります';
+ const p=stuck?'自販機の電源と、スマホのWi-Fiを確かめてください。ランプが消えていたら、電源を入れ直すと直ることがあります。':m==='soon'?`理由: ${away.why}。先に予約できます`:m==='away'?`理由: ${away.why}。${left?`あと${left}秒くらい`:'もう少しかかっています'}`:m==='lost'?'急につながらなくなりました。スマホのWi-Fiも確かめてください':S&&S.busy?'自販機の準備ができたら出ます':'まもなく出ます';
+ const k=h+(r?r.rid:'')+stuck;if(E.dataset.k!==k){E.dataset.k=k;E.innerHTML=`<div class="ring ${m||'wait'}"><i></i></div><div class="grow"><h2 role="status">${h}</h2><p></p></div>${r?`<div class="rs"><span>予約: <b>${esc(r.p)}</b></span><button class="btn sub" id="rx">取り消す</button></div>`:''}`;if(r)$('#rx').onclick=()=>{keep(null);toast('予約を取り消しました');panel();if(view==='shop')pick(sel0,true)}}
+ $('p',E).textContent=p;$('.ring',E).style.setProperty('--q',m==='away'&&!stuck?Math.min(.97,t/away.secs):.25)}
+function reserve(l){const m=S.me;keep({i:l.i,p:l.p.name,price:l.p.price,uid:m.id,at:Date.now(),rid:newRid(),sent:false});beep();navigator.vibrate&&navigator.vibrate([20,40,20]);toast(l.p.name+'を予約しました。戻ったら自動で出ます');panel();pick(sel0,true)}
+/* 戻ったら、3つ数えてから出す。送る前に「送った」と残すので、同じ予約で2本は出ない */
+async function release(){const r=reload();if(!r||counting||selling)return;const drop=m=>{keep(null);panel();toast(m)};
+ if(r.sent&&Date.now()-r.sent<3e4)return;if(r.sent)return drop('前の予約は、出たかどうか確かめられません。購入履歴を見てください');if(Date.now()-r.at>6e5||Date.now()<r.at-6e4)return drop('10分たったので、予約を取り消しました');if(away.mode||S.busy||document.hidden||$('dialog[open]')||!$('#got').hidden)return panel();
+ if(!S.me||S.me.id!==r.uid)return drop('ログインが切れたので、予約を取り消しました');const l=S.lanes.find(x=>x.i===r.i);if(!l||!l.p||l.p.name!==r.p||l.p.price!==r.price)return drop('商品が変わったので、予約を取り消しました');const w=why(l);if(w)return drop(`${r.p}は「${w}」のため、予約を取り消しました`);if(S.me.balance<r.price)return drop('ポイントが足りないので、予約を取り消しました');
+ counting=true;try{if(view!=='shop'){go('shop');await wait(400)}pick(Math.max(0,lanes().findIndex(x=>x.i===r.i)));const G=$('#got');let stop=false;panel();$('#toast').hidden=true;G.innerHTML=`<div class="glass"><h2>予約した${esc(r.p)}が出ます</h2><p class="n321" aria-live="assertive"></p><p>取り出し口から手をはなしてください</p><button class="btn sub wide">やめる</button></div>`;G.hidden=false;$('button',G).onclick=()=>stop=true;
+  const T=performance.now()+3000;for(let n=4,k;!stop&&(k=Math.ceil((T-performance.now())/1000))>0;await wait(80))if(k<n){n=k;$('.n321',G).textContent=n;beep()}G.hidden=true;const q=reload();if(stop)return drop('予約を取り消しました');if(!q||q.rid!==r.rid||q.sent||document.hidden)return;keep({...r,sent:Date.now()});let done=true;try{done=await buy(l,r.rid)}finally{if(done==='wait')keep({...r,sent:false});else keep(null);panel()}}finally{counting=false;panel()}}
+const newRid=()=>[...crypto.getRandomValues(new Uint8Array(12))].map(x=>x.toString(16).padStart(2,'0')).join('');
 function why(l){const m=S.me;if(!l.p)return '準備中';if(!l.on)return '停止中';if(l.stock<1)return '売り切れ';if(!l.ok)return '友達は不可';if(m&&m.guest&&m.left===0)return '今日は終わり';return ''}
 /* 商品をえらぶ画面 */
 const stage=makeStage($('#gl'));const lanes=()=>S.lanes.filter(l=>l.p);
@@ -210,21 +241,21 @@ function drawShop(){const L=lanes(),m=S.me;sel0=Math.max(0,Math.min(L.length-1,s
 function pick(i,quiet){const L=lanes();if(selling||i<0||i>=L.length)return;if(i!==sel0||shownSel<0)navigator.vibrate&&!quiet&&navigator.vibrate(8);sel0=i;const l=L[i],p=l.p,w=why(l),m=S.me,short=m&&m.balance<p.price;if(stage)stage.go(i);tint(p);
  const key=p.name;$('.name').innerHTML=key===shownName&&quiet?esc(p.name):[...p.name].map((c,k)=>`<span style="animation-delay:${k*28}ms">${esc(c)}</span>`).join('');shownName=key;shownSel=i;
  $('.meta').innerHTML=`<b>${p.price?p.price+'pt':'無料'}</b><span class="${p.temp}">${TEMP[p.temp]}</span><span>${w||'のこり'+l.stock+'本'}</span>${m&&m.guest&&m.left!=null?`<span>今日あと${m.left}本</span>`:''}`;
- $('#pv').disabled=i===0;$('#nx').disabled=i===L.length-1;const h=$('#hold');h.disabled=!!w||S.busy!=='';$('span',h).textContent=S.busy==='update'?'更新中':S.busy?'ほかの人が購入中':w||(!m?'ログインして買う':short?`あと${p.price-m.balance}pt足りません`:p.price?'長押しで買う':'長押しでもらう');if(m&&short)h.disabled=true;
+ $('#pv').disabled=i===0;$('#nx').disabled=i===L.length-1;const h=$('#hold');const bk=booking(),mine=rsv&&rsv.i===l.i;h.disabled=!!w||mine||(S.busy!==''&&!bk);$('span',h).textContent=bk&&m&&!short&&!w?(mine?'予約しました':rsv?'長押しでこちらに変える':'長押しで予約'):S.busy&&!bk?'ほかの人が購入中':w||(!m?'ログインして買う':short?`あと${p.price-m.balance}pt足りません`:p.price?'長押しで買う':'長押しでもらう');if(m&&short||bk&&!m)h.disabled=true;if(bk&&!m)$('span',h).textContent='戻ったら買えます';
  $('#shop').querySelectorAll('.tabs button').forEach((b,k)=>k===i?b.setAttribute('aria-current','true'):b.removeAttribute('aria-current'))}
 /* 長押し。とちゅうで離すと戻る */
 let hum=null;
-function holdKey(h){let t0=0,raf=0;const end=()=>{if(!t0)return;t0=0;cancelAnimationFrame(raf);h.classList.remove('press');h.style.setProperty('--p',0);stage&&stage.charge(0);stopHum()},start=()=>{if(h.disabled||selling||t0)return;if(!S.me)return go('me');t0=performance.now();h.classList.add('press');stage&&stage.charge(1);startHum();const f=n=>{if(!t0)return;const p=Math.min(1,(n-t0)/850);h.style.setProperty('--p',p);if(p>=1){end();return buy(lanes()[sel0])}raf=requestAnimationFrame(f)};raf=requestAnimationFrame(f)};
+function holdKey(h){let t0=0,raf=0;const end=()=>{if(!t0)return;t0=0;cancelAnimationFrame(raf);h.classList.remove('press');h.style.setProperty('--p',0);stage&&stage.charge(0);stopHum()},start=()=>{if(h.disabled||selling||t0)return;if(!S.me)return go('me');t0=performance.now();h.classList.add('press');stage&&stage.charge(1);startHum();const f=n=>{if(!t0)return;const p=Math.min(1,(n-t0)/850);h.style.setProperty('--p',p);if(p>=1){end();return booking()?reserve(lanes()[sel0]):buy(lanes()[sel0])}raf=requestAnimationFrame(f)};raf=requestAnimationFrame(f)};
  h.onpointerdown=e=>{h.setPointerCapture(e.pointerId);start()};h.onpointerup=h.onpointercancel=h.onblur=end;h.oncontextmenu=e=>e.preventDefault();h.onkeydown=e=>{if((e.key===' '||e.key==='Enter')&&!e.repeat){e.preventDefault();start()}};h.onkeyup=end;
- h.onclick=e=>{if(e.detail===0&&!t0&&e.pointerType===''&&!h.disabled){if(!S.me)return go('me');const l=lanes()[sel0];ask('買いますか？',`${l.p.name}、${l.p.price?l.p.price+'pt':'無料'}`,'買う',async()=>{setTimeout(()=>buy(l),50)})}}}
+ h.onclick=e=>{if(e.detail===0&&!t0&&e.pointerType===''&&!h.disabled){if(!S.me)return go('me');const l=lanes()[sel0];if(booking())return reserve(l);ask('買いますか？',`${l.p.name}、${l.p.price?l.p.price+'pt':'無料'}`,'買う',async()=>{setTimeout(()=>buy(l),50)})}}}
 function audio(){try{ac=ac||new AudioContext;ac.resume();return sound&&ac}catch(e){return null}}
 function startHum(){const c=audio();if(!c)return;const o=c.createOscillator(),o2=c.createOscillator(),g=c.createGain(),t=c.currentTime;o.type='sine';o2.type='triangle';for(const [x,k] of [[o,1],[o2,2.005]]){x.frequency.setValueAtTime(110*k,t);x.frequency.exponentialRampToValueAtTime(440*k,t+.85);x.connect(g)}g.gain.setValueAtTime(.001,t);g.gain.linearRampToValueAtTime(.11,t+.8);g.connect(c.destination);o.start();o2.start();hum=[o,o2,g]}
 function stopHum(){if(hum){const t=ac.currentTime;hum[2].gain.cancelScheduledValues(t);hum[2].gain.setTargetAtTime(0,t,.03);hum[0].stop(t+.2);hum[1].stop(t+.2);hum=null}}
 function chime(){const c=audio();if(!c)return;const t=c.currentTime;[523,659,784,1047,1319].forEach((f,i)=>{const o=c.createOscillator(),g=c.createGain();o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(.001,t+i*.07);g.gain.linearRampToValueAtTime(.12,t+i*.07+.015);g.gain.exponentialRampToValueAtTime(.001,t+i*.07+.9);o.connect(g).connect(c.destination);o.start(t+i*.07);o.stop(t+i*.07+1)})}
 function count(el,from,to){if(!el)return;const t0=performance.now(),f=n=>{const p=Math.min(1,(n-t0)/900),e=1-(1-p)**4;el.textContent=Math.round(from+(to-from)*e);if(p<1&&el.isConnected)requestAnimationFrame(f)};requestAnimationFrame(f)}
-async function buy(l){if(selling)return;selling=true;const h=$('#hold'),old=S.me.balance;h.disabled=true;$('span',h).textContent='準備しています';stage&&(stage.busy(1),stage.charge(.35));const rid=[...crypto.getRandomValues(new Uint8Array(12))].map(x=>x.toString(16).padStart(2,'0')).join('');let r;
+async function buy(l,rid=newRid()){if(selling)return;selling=true;const h=$('#hold'),old=S.me.balance;h.disabled=true;$('span',h).textContent='準備しています';stage&&(stage.busy(1),stage.charge(.35));let r;
  const fin=async()=>{selling=false;stage&&(stage.busy(0),stage.charge(0));await refresh(true)};
- try{r=await api('buy',{lane:l.i,rid,price:l.p.price,p:l.p.name})}catch(e){if(e.status){await fin();return toast(e.message)}
+ try{r=await api('buy',{lane:l.i,rid,price:l.p.price,p:l.p.name})}catch(e){if(e.status){await fin();toast(e.message);return e.status===503||e.message.startsWith('ほかの操作')?'wait':true}
   toast('通信が切れました。結果を確認しています');for(let n=0;n<10&&!r;n++){await wait(1500);try{const q=await api('result?rid='+rid);if(q.done)r=q.result;else if(!q.known&&n>3)break}catch(x){}}
   if(!r){await fin();return toast('買えたか確認できません。購入履歴を見てください')}}
  stage&&(stage.busy(0),stage.charge(0));if(!r.ok){await fin();return toast(r.msg)}
@@ -320,6 +351,7 @@ function drawNav(){const a=S.me&&S.me.admin&&!S.guest,N=[['shop','自販機'],['
 let shown='';const mark=()=>view+(S.me?S.me.id+S.me.balance:'');
 function draw(){if(view==='admin'&&!(S.me&&S.me.admin))return go('shop');drawNav();drawWelcome();if(view==='shop')drawShop();if(view==='me'&&mark()!==shown){shown=mark();drawMe()}}
 function go(v){if(selling)return;const f=async()=>{view=v;$('#shop').hidden=v!=='shop';$('#page').hidden=v==='shop';stage&&stage.show(v==='shop');drawNav();scrollTo(0,0);shown=mark();if(v==='shop')drawShop();else if(v==='me')drawMe();else await drawAdmin()};v===view?f():move(f)}
-(async()=>{while(!S){await refresh();if(!S)await wait(1500)}for(;;){await wait(4000);if(!document.hidden&&!selling&&!$('#hold.press'))await refresh()}})();
+(async()=>{while(!S){await refresh();if(!S)await wait(1500)}for(;;){await wait(away.mode?2000:rsv?2500:4000);if(!document.hidden&&!selling&&!$('#hold.press'))await refresh()}})();
+setInterval(()=>{if(away.mode)panel()},500);addEventListener('visibilitychange',()=>{if(!document.hidden&&S&&!selling)refresh()});
 }
 </script></body></html>

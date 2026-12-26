@@ -155,7 +155,7 @@ def main():
     setup_scenario(d)
     shutil.rmtree(d / "data"); (d / "data").mkdir()
     (d / "data/config.json").write_text(json.dumps({"wifi_ssid": "x", "wifi_pass": "x", "update_key": KEY, "setup_code": "123456", "port": PORT, "test": True, "guest_dns": PORT + 2,
-        "health_wait": 2, "update_url": "http://127.0.0.1:%d/" % srv.server_port}))
+        "health_wait": 2, "notice": 1, "update_url": "http://127.0.0.1:%d/" % srv.server_port}))
     p = Pico(d); p.boot()
     try:
         scenario(p, d, rel)

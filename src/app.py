@@ -64,6 +64,8 @@ class App:
         self.fails = {}
         self.jobs = 0
         self.busy = ""
+        self.going = None               # もうすぐ再起動するとき {"why": 理由, "s": 戻るまでの目安(秒)}
+        self.boot_id = "%x" % int.from_bytes(os.urandom(4), "little")
         self.port = self.cfg.get("port", 80)
         self.wlan = network.WLAN(network.STA_IF)
         self.upd = {"state": "", "progress": 0, "found": None}
@@ -513,7 +515,7 @@ class App:
                 p["price"] = 0
             out.append({"i": i, "p": p, "stock": lane["stock"], "on": lane["on"],
                         "ok": self.sellable(i) and not (isg and not lane.get("guest", True))})
-        return {"name": self.d["settings"]["name"], "busy": self.busy, "lanes": out, "me": self.me(uid),
+        return {"name": self.d["settings"]["name"], "busy": self.busy, "going": self.going, "boot": self.boot_id, "lanes": out, "me": self.me(uid),
                 "version": self.ver["version"], "token": self.token, "reg": self.d["settings"]["reg_open"],
                 "guest": req.guest, "limit": self.d["settings"]["guest_limit"],
                 "first": not any(u["admin"] for u in self.d["users"].values())}
@@ -539,6 +541,8 @@ class App:
         key = uid + ":" + rid
         if self.results.get(key):
             return self.results[key]
+        if self.going:
+            raise ApiError("もうすぐ再起動します。予約しておくと、戻ってから出ます", 503)
         if self.lock.locked() or key in self.results:
             raise ApiError("ほかの操作をしています。少し待ってください", 409)
         async with self.lock:
@@ -891,6 +895,11 @@ class App:
         self.upd = {"state": "work", "progress": 0, "found": None}
         await self.do_update(self.update_base(), False)
 
+    async def leave(self, why, secs):
+        """再起動の前に、開いている画面ぜんぶに知らせる（画面は4秒ごとに見に来る）"""
+        self.going = {"why": why, "s": secs}
+        await asyncio.sleep(self.cfg.get("notice", 6))
+
     async def do_update(self, base, test=False):
         async with self.lock:
             self.busy = "update"
@@ -909,6 +918,7 @@ class App:
                     await self.base.install(base, b, self.cfg["update_key"], progress)
                     self.st.save()
                     self.upd["state"] = "reboot"
+                    await self.leave("戻る機能の試験" if test else "土台の更新", 60 if test else 45)
                     await self.base.launch(b)
                     raise updater.UpdateError(self.base.s["note"])
                 await updater.install(base, m, self.boot.spare(), progress)
@@ -918,7 +928,7 @@ class App:
                         f.write("1")
                 self.upd["state"] = "reboot"
                 self.k.log("info", "更新 %s を入れました。再起動します" % m["version"])
-                await asyncio.sleep(3)
+                await self.leave("更新", 40)
                 reset("更新のため再起動しました")
             except (updater.UpdateError, OSError, asyncio.TimeoutError, EOFError, KeyError, TypeError) as e:
                 if self.guest.up:
@@ -928,13 +938,14 @@ class App:
                 self.k.log("warn", "更新に失敗: %r" % e)
             finally:
                 self.busy = ""
+                self.going = None
 
     async def reboot(self, req, uid):
         self.idle()
 
         async def later():
-            await asyncio.sleep(1)
             async with self.lock:
+                await self.leave("管理者の操作", 30)
                 reset("管理画面から再起動しました")
         asyncio.create_task(later())
         return {"ok": True}
@@ -1026,6 +1037,7 @@ class App:
             if self.low_mem > 6 and not self.lock.locked() and not self.boot.is_trial:
                 async with self.lock:
                     self.st.save()
+                    await self.leave("調子を整えるため", 30)
                     reset("メモリが足りなくなったので再起動しました")
 
     async def t_clock(self):
