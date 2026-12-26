@@ -35,7 +35,7 @@ pick(){const L=aiPick.map(x=>({l:S.lanes[x.i],w:x.why})).filter(x=>x.l&&x.l.p&&!
 stuck(){return S.stuck?{t:'小さく揺らして、引っかかりをほぐします。取り出し口に手を入れないでください。',b:[['揺らす',()=>stuck()]]}:{t:'5分以内にもらった商品が見つかりません。取り出し口をのぞいて、無ければ家の人に知らせてください。',b:can()?[['原因を調べる',()=>aiSay('なぜ出ない？')]]:[]}},
 async history(){const r=await api('my');return {t:`今月は${r.month}本もらいました。${r.top.length?'よくもらうのは'+r.top.map(x=>`「${esc(x[1])}」${x[0]}本`).join('、')+'です。':''}`,b:[['くわしく見る',()=>go('me')]]}},
 async year(){return {t:yearText(await api('year'))}},
-count(){return {t:'年越しの画面は12月31日の23時に始まります。今すぐ試すこともできます。',b:[['カウントダウンを試す',()=>preview('count')],['初日の出を見る',()=>preview('new')]]}},
+count(){if(!can())return {t:'年越しの画面は12月31日の23時に始まります。0時までこの画面を開いて待っていてください。'};return {t:'年越しの画面は12月31日の23時に始まります。今すぐ試すこともできます。',b:[['カウントダウンを試す',()=>preview('count')],['初日の出を見る',()=>preview('new')]]}},
 ask(){return {t:'マイページの「入れてほしい商品」から、管理者に送れます。',b:[['マイページを開く',()=>go('me')]]}},
 off(q){const L=laneOf(q);return L?doIt(`${laneT(L)}を止めます。いいですか？`,()=>setL(L,{on:false})):{t:'どの列を止めますか？「2列を止めて」のように言ってください。'}},
 on(q){const L=laneOf(q);return L?doIt(`${laneT(L)}を出せるようにします。中に引っかかりが無いか、先に見てください。`,()=>setL(L,{on:true})):{t:'どの列を動かしますか？「2列を動かして」のように言ってください。'}},

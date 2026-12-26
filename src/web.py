@@ -12,6 +12,7 @@ class ApiError(Exception):
         self.status = status
 
 
+HOST = "jihanki.lan"        # みんなが使うURLはこれ1つ
 REASON = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
           409: "Conflict", 426: "Upgrade Required", 428: "Precondition Required", 429: "Too Many Requests", 500: "Error", 503: "Busy"}
 
@@ -149,13 +150,13 @@ class Server:
         if self.guard and not self.guard.hit(req.ip):
             return await self._json(w, 429, {"error": "アクセスが多すぎるか、まちがいが続いたので、しばらく止めています"})
         req.guest = req.ip.startswith("192.168.4.") and not self.catch
-        if req.guest and not req.path.startswith("/api/") and (req.path not in ("/", "/login") or req.headers.get("host", "") != "192.168.4.1"):
+        if req.guest and not req.path.startswith("/api/") and (req.path not in ("/", "/login") or req.headers.get("host", "").lower() not in ("192.168.4.1", HOST)):
             done = self.joined(req.ip)
             if done and req.path in PROBES:
                 code, body = PROBES[req.path]
                 w.write(b"HTTP/1.1 %d OK\r\nContent-Type: text/%s\r\nCache-Control: no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (code, b"html" if body[:1] == b"<" else b"plain", len(body)) + body)
                 return await w.drain()
-            w.write(b"HTTP/1.1 302 Found\r\nLocation: http://192.168.4.1/" + (b"" if done else b"login") + b"\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            w.write(b"HTTP/1.1 302 Found\r\nLocation: http://" + (HOST.encode() + b"/" if done else b"192.168.4.1/login") + b"\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             return await w.drain()
         size = int(req.headers.get("content-length", "0"))
         if size < 0 or size > 4096 and not (size <= 60_000 and self.big and self.big(req)):
@@ -192,11 +193,13 @@ class Server:
         except (ValueError, KeyError, TypeError, IndexError) as e:
             self.log("info", "入力エラー %s: %r" % (req.path, e))
             out, status = {"error": "入力がおかしいです"}, 400
-        await self._json(w, status, out, req.cookie)
+        await self._json(w, status, out, req.cookie, req.path == "/api/hello")
 
-    async def _json(self, w, status, obj, cookie=None):
+    async def _json(self, w, status, obj, cookie=None, open_to_all=False):
         data = json.dumps(obj).encode()
         head = "HTTP/1.1 %d %s\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: %d\r\n" % (status, REASON.get(status, "OK"), len(data))
+        if open_to_all:             # 別の名前で開いた画面が、同じ自販機かを確かめるため
+            head += "Access-Control-Allow-Origin: *\r\n"
         if cookie:
             head += "Set-Cookie: " + cookie + "\r\n"
         w.write((head + "\r\n").encode())

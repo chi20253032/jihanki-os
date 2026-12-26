@@ -33,6 +33,10 @@ int main(void) {
     OK(IN(6, W, 443, S, 80, 2, 0, 2) == NAPT_LOCAL, "自販機あてはそのまま");
     OK(OUT(17, C, 6000, "192.168.4.1", 53, 0, 31, 4) == NAPT_FWD && valid(b) && n_ip(b + 16) == A("192.168.0.1"), "あとは本物のDNSへ");
     port = n_rd(b + 20); OK(IN(17, "192.168.0.1", 53, S, port, 0, 90, 5) == NAPT_FWD && valid(b) && n_ip(b + 12) == N.ap, "DNSの返事は自販機から来たように見える");
+    { const char *Q[] = { "\7jihanki\3lan", "\7JiHanki\3LAN", "\7jihanki\3com", "\3www\7jihanki\3lan" }; int w[] = { NAPT_LOCAL, NAPT_LOCAL, NAPT_FWD, NAPT_FWD };
+      for (int i = 0; i < 4; i++) { mk(b, 17, C, 6100 + i, "192.168.4.1", 53, 0, 50); uint8_t *q = b + 28; memset(q, 0, 50); q[2] = 1; n_wr(q + 4, 1); strcpy((char *)q + 12, Q[i]); n_wr(b + 26, 0);
+        if (napt_out(&N, b, 78, 5) != w[i]) { printf("NG 名前 %d\n", i); return 1; } }
+      OK(1, "jihanki.lan だけ自販機が答え、ほかの名前は本物のDNSへ"); mk(b, 17, C, 6110, "192.168.4.1", 53, 0, 13); for (int l = 28; l < 41; l++) { uint8_t *x = malloc(l); memcpy(x, b, l); napt_out(&N, x, l, 5); free(x); } }
     OK(OUT(1, C, 77, W, 0, 8, 32, 6) == NAPT_FWD && valid(b), "行き(ping)"); port = n_rd(b + 24);
     OK(IN(1, W, port, S, 0, 0, 32, 7) == NAPT_FWD && valid(b) && n_rd(b + 24) == 77, "帰り(ping)");
     const char *H[] = { "192.168.0.1", "192.168.0.20", "10.0.0.1", "172.16.5.5", "169.254.1.1", "127.0.0.1", "192.168.1.1", "100.64.0.1" };

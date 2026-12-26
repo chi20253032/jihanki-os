@@ -318,7 +318,7 @@ def scenario(p, d, rel):
         except urllib.error.HTTPError as e: return e.code, b"", e.headers.get("Location", "")
     ok(get("/hotspot-detect.html", "192.168.4.30")[2].endswith("/login") and len(get("/login", "192.168.4.30", "192.168.4.1")[1]) > 5000, "はじめての人には、ログイン専用画面を出す")
     ok(get("/generate_204", G)[0] == 204 and b"Success" in get("/hotspot-detect.html", G)[1] and b"Microsoft" in get("/connecttest.txt", G)[1], "済んだ人のスマホには、ログイン完了と伝える")
-    ok(get("/other", G)[2] == "http://192.168.4.1/" and call("GET", "/api/state", ip=G)["known"] == "こ2" and call("GET", "/api/state", ip="192.168.4.30")["known"] is None, "同じスマホなら、別のブラウザでも続きから")
+    ok(get("/other", G)[2] == "http://jihanki.lan/" and get("/", G, "jihanki.lan")[0] == 200 and get("/", "192.168.4.30", "jihanki.lan")[0] == 200 and call("GET", "/api/state", ip=G)["known"] == "こ2" and call("GET", "/api/state", ip="192.168.4.30")["known"] is None, "同じスマホなら、別のブラウザでも続きから")
     try: urllib.request.build_opener(urllib.request.ProxyHandler({})).open("http://127.0.0.1:%d/login" % PORT); ok(False, "x")
     except urllib.error.HTTPError as e: ok(e.code == 404, "家のWi-Fiではログイン専用画面を出さない")
     # つないでいる人の管理
@@ -476,6 +476,11 @@ def deep(p, d, A, U, cf0):
     r = [q for q in call("GET", "/api/admin/ai", sid=A)["stock"] if q["p"] == "2"][0]; ok(1 <= r["in"] <= 2 and abs(r["rate"] - 4) < .1 and r["sure"], "1日4本のペースで、8本が1〜2日後になくなると予測する")
     r = call("GET", "/api/ai", sid=U); ok(r["pick"] and r["pick"][0]["why"] and call("GET", "/api/ai")["_s"] == 401, "おすすめを理由つきで出す")
     ok(call("POST", "/api/admin/ai_learn", {"text": "いつもの", "k": "pick"}, A)["ex"] == [["いつもの", "pick"]] and call("POST", "/api/admin/ai_learn", {"text": "x", "k": "pick"}, U)["_s"] == 403 and call("GET", "/api/ai", sid=U)["ex"] == [["いつもの", "pick"]], "言い方を覚えさせられる"); ok(call("POST", "/api/admin/ai_learn", {"text": "いつもの", "k": None}, A)["ex"] == [], "忘れさせられる")
+    r = call("POST", "/api/ready", {"lane": 1}, U); n5 = J("state.json")["lanes"][1]["stock"]; ok(r["_s"] == 200 and J("state.json")["lanes"][1]["stock"] == n5 and call("POST", "/api/ready", {"lane": 1})["_s"] == 401 and "売り切れ" in call("POST", "/api/ready", {"lane": 5}, U)["error"], "下準備は、出せるか確かめるだけで何も変えない")
+    k = call("POST", "/api/handoff", {}, U)["k"]; r = call("POST", "/api/handoff_use", {"k": k}); ok(r["me"]["name"] == "こ" and call("GET", "/api/state", sid=r["_sid"])["me"]["name"] == "こ" and call("POST", "/api/handoff_use", {"k": k})["_s"] == 403, "引き継ぎ券は1回だけ使える")
+    k = call("POST", "/api/handoff", {}, U)["k"]; ok(call("POST", "/api/handoff_use", {"k": k}, ip="10.0.0.9")["_s"] == 403 and call("POST", "/api/handoff_use", {"k": "x"})["_s"] == 403 and call("POST", "/api/handoff", {})["_s"] == 401, "ほかの端末では使えない")
+    with OPEN.open("http://127.0.0.1:%d/api/hello" % PORT) as f: ok(f.headers["Access-Control-Allow-Origin"] == "*" and list(json.load(f)) == ["boot"], "同じ自販機か確かめる窓口は、起動の番号だけを答える")
+    with OPEN.open("http://127.0.0.1:%d/api/state" % PORT) as f: ok(f.headers["Access-Control-Allow-Origin"] is None, "ほかの情報は、別のサイトから読めない")
     y = call("GET", "/api/year"); ok(y["rows"][-1]["n"] >= 6 and y["rows"][-1]["top"][0][1], "今年のまとめ"); ok(len(call("GET", "/api/admin/stats", sid=A)["days"]) >= 14, "グラフの記録")
     # 予定
     at = lambda s: time.strftime("%H:%M", time.gmtime(time.time() + 9 * 3600 + s)); G = lambda **b: call("POST", "/api/admin/plan", b, A)

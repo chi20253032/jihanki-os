@@ -22,7 +22,7 @@ from drivers import Hardware
 from guard import Guard
 from kernel import BOOTS, Kernel, append, black_box, last_boot, note, now, quiet, reset, take, today
 from store import Store, arms, load_config
-from web import ApiError, Server
+from web import HOST, ApiError, Server
 
 SALES = "data/sales.jsonl"
 
@@ -64,6 +64,8 @@ class App:
         if self.cfg.get("test"):
             kernel.SHIFT = self.cfg.get("shift", 0)
         self.time = Clock()
+        self.lan = None                 # 家のルーターが jihanki.lan を教えているか
+        self.hand = {}                  # 別のURLへ移るときの、1回だけの引き継ぎ券
         self.slot = slot
         self.box = (black_box() or (0, []))[1]      # 前の起動の、最後のできごと
         self.st = Store()
@@ -124,6 +126,10 @@ class App:
             "POST /api/family": (self.family, 1),
             "GET /api/state": (self.state, 0),
             "GET /api/time": (self.time_now, 0),
+            "GET /api/hello": (self.hello, 0),
+            "POST /api/ready": (self.ready, 1),
+            "POST /api/handoff": (self.handoff, 1),
+            "POST /api/handoff_use": (self.handoff_use, 0),
             "POST /api/admin/rollback": (self.rollback, 2),
             "POST /api/register": (self.register, 0),
             "POST /api/login": (self.login, 0),
@@ -309,7 +315,7 @@ class App:
         return out + self.apps.alerts()
 
     async def dispatch(self, req):
-        if req.method == "POST" or req.path not in ("/api/state", "/api/time"):
+        if req.method == "POST" or req.path not in ("/api/state", "/api/time", "/api/hello"):
             self.used()
         if req.method == "POST":
             note("操作 " + req.path)
@@ -688,6 +694,24 @@ class App:
                 "stuck": self.stuck_lane(uid), "known": known, "guest": req.guest, "limit": self.d["settings"]["guest_limit"],
                 "first": not any(u["admin"] for u in self.d["users"].values())}
 
+    async def hello(self, req, uid):
+        return {"boot": self.boot_id}
+
+    async def handoff(self, req, uid):
+        """今のログインを、同じスマホの別のURLへ渡す券。1分だけ、1回だけ使える"""
+        if len(self.hand) > 10:
+            self.hand.clear()
+        k = crypt.token(24)
+        self.hand[crypt.sha(k)] = (uid, req.ip, time.ticks_ms())
+        return {"k": k}
+
+    async def handoff_use(self, req, _):
+        x = self.hand.pop(crypt.sha(str(req.body["k"])[:64]), None)
+        if not x or x[1] != req.ip or x[0] not in self.d["users"] or time.ticks_diff(time.ticks_ms(), x[2]) > 60_000:
+            raise ApiError("ログインし直してください", 403)
+        self.open_session(req, x[0])
+        return {"me": self.me(x[0])}
+
     async def time_now(self, req, uid):
         return {"ms": self.time.ms(), "fine": self.time.ref is not None}
 
@@ -729,6 +753,43 @@ class App:
         if len(c) > 12:
             c.pop(min(c, key=lambda k: c[k] if k != name else 1 << 30))
 
+    def may_buy(self, req, uid, i):
+        """その人が今もらえるか。だめなら理由を出す。友達なら、本数を数える住所を返す"""
+        u = self.d["users"][uid]
+        lane = self.d["lanes"][i]
+        dev = None
+        if lane["p"] in self.d["products"] and not lane["on"]:
+            raise ApiError("この列は停止中です", 409)
+        if not self.sellable(i) or lane["p"] not in self.d["products"]:
+            raise ApiError("売り切れです", 409)
+        if u.get("guest"):
+            if not self.d["settings"]["guest_on"]:
+                raise ApiError("友達モードは終わりました", 403)
+            if not lane.get("guest", True):
+                raise ApiError("この商品は友達には出していません", 403)
+            dev = req.ip if req.guest else u["ip"]
+            if self.guest_left(uid, dev) == 0:
+                raise ApiError("今日の分は終わりです。また明日！", 409)
+        elif u.get("lim") is not None and not self.home_left(u):
+            raise ApiError("今日の分は終わりです。また明日！", 409)
+        if self.d["settings"]["sensor"] and self.hw.blocked():
+            raise ApiError("取り出し口に何か残っています。取ってから、もう一度押してください", 409)
+        if self.d["pending"]:
+            raise ApiError("前の1本が出たか確認待ちです。管理者に知らせてください", 409)
+        return dev
+
+    async def ready(self, req, uid):
+        """長押しを始めたときの下準備。おやすみから起きて、出せるか先に確かめる。何も出さず、何も変えない"""
+        i = number(req.body["lane"], 0, 5, "列")
+        if self.going:
+            raise ApiError("もうすぐ再起動します。予約しておくと、戻ってから出ます", 503)
+        if self.refill:
+            raise ApiError("今、補充しています。少し待ってください", 409)
+        if self.lock.locked():
+            raise ApiError("ほかの操作をしています。少し待ってください", 409)
+        self.may_buy(req, uid, i)
+        return {"ok": True}
+
     async def buy(self, req, uid):
         i = number(req.body["lane"], 0, 5, "列")
         rid = text(req.body["rid"], 40, "注文番号")
@@ -745,28 +806,13 @@ class App:
             u = self.d["users"][uid]
             lane = self.d["lanes"][i]
             p = self.d["products"].get(lane["p"])
-            if not self.sellable(i) or not p:
+            if p is None:
                 raise ApiError("売り切れです", 409)
             price, pname = 0, p["name"]
             if req.body.get("price") != price or req.body.get("p") != pname:
                 raise ApiError("商品が変わりました。もう一度選んでください", 409)
             isg = u.get("guest")
-            if isg:
-                if not self.d["settings"]["guest_on"]:
-                    raise ApiError("友達モードは終わりました", 403)
-                if not lane.get("guest", True):
-                    raise ApiError("この商品は友達には出していません", 403)
-                dev = req.ip if req.guest else u["ip"]
-                if self.guest_left(uid, dev) == 0:
-                    raise ApiError("今日の分は終わりです。また明日！", 409)
-            if u["balance"] < price:
-                raise ApiError("ポイントが足りません", 409)
-            elif u.get("lim") is not None and not self.home_left(u):
-                raise ApiError("今日の分は終わりです。また明日！", 409)
-            if self.d["settings"]["sensor"] and self.hw.blocked():
-                raise ApiError("取り出し口に何か残っています。取ってから、もう一度押してください", 409)
-            if self.d["pending"]:
-                raise ApiError("前の1本が出たか確認待ちです。管理者に知らせてください", 409)
+            dev = self.may_buy(req, uid, i)
             while len(self.results) > 30:
                 self.results.pop(next(iter(self.results)))
             self.results[key] = False       # 進行中
@@ -858,7 +904,7 @@ class App:
             "guest": {"up": self.guest.up, "error": self.guest.error, "ssid": portal.SSID, "relay": self.guest.relay.ok, "old": portal.OLD_RELAY, "total": self.d["guest"]["total"],
                       "traffic": self.guest.relay.stats()},
             "sys": {"mem_free": gc.mem_free(), "mem_used": gc.mem_alloc(), "disk_free": v[0] * v[3], "disk": v[0] * v[2],
-                    "uptime": self.k.uptime, "rssi": rssi, "ip": self.wlan.ifconfig()[0], "temp": self.hw.temp(),
+                    "uptime": self.k.uptime, "rssi": rssi, "ip": self.wlan.ifconfig()[0], "lan": self.lan, "temp": self.hw.temp(),
                     "slot": self.boot.slot, "note": self.boot.s["note"], "tasks": self.k.tasks, "clock": now()},
             "events": self.k.events[-30:], "alerts": self.alerts(), "boots": self.boots(), "notices": self.notices, "blocked": self.guard.list(), "blocks": self.guard.count,
             "wifi": {"ssid": self.cfg.get("wifi_ssid", ""), "spare": (self.cfg.get("spare") or {}).get("ssid", ""), "now": self.wifi_state}, "version": self.ver, "update": self.upd,
@@ -1369,6 +1415,8 @@ class App:
         while True:
             wait = 5
             if self.wlan.isconnected():
+                if n == 0:                      # 1時間に1回、時計と一緒に見る
+                    self.look_lan()
                 h = hosts[n % len(hosts)]
                 n += 1
                 try:
@@ -1380,6 +1428,14 @@ class App:
                     if n % 6 == 3 and not now() and await self.web_time():
                         wait = 600
             await asyncio.sleep(wait)
+
+    def look_lan(self):
+        """ルーターが jihanki.lan をこの自販機だと教えているか。ちがえば「本体」に別の開き方を出す"""
+        import socket
+        try:
+            self.lan = socket.getaddrinfo(self.cfg.get("lan_name", HOST), 80)[0][-1][0] == self.wlan.ifconfig()[0]
+        except (OSError, IndexError, TypeError):
+            self.lan = False
 
     async def web_time(self):
         """時刻サーバーに届かないとき、更新サーバーの返事に付いている時刻を使う"""

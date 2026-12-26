@@ -6,7 +6,7 @@ const Y0=y=>Date.UTC(y,0,1)-324e5,ETO='子丑寅卯辰巳午未申酉戌亥',ETN
 function nyWhen(){const d=jst(),y=d.getUTCFullYear(),m=d.getUTCMonth()+1,n=d.getUTCDate();if(m===12&&n>25)return {k:n===31?'eve':'end',y:y+1,left:Y0(y+1)-mnow(),days:31-n};if(m===1&&n<8)return {k:n<4?'new':'week',y,left:Y0(y)-mnow()};return null}
 const yearText=r=>{const x=r.rows[r.rows.length-1];if(!x)return 'まだ記録がありません。1本出ると、ここから数え始めます。';const f=r.from?`${+r.from.slice(5,7)}月${+r.from.slice(8)}日から`:'';return r.rows.slice().reverse().map(x=>`<b>${x.y}年は${x.n}本</b>出ました。${x.top.length?`いちばんは「${esc(x.top[0][1])}」の${x.top[0][0]}本です。`:''}`).join('<br>')+(f?`<br><small>${f}の記録です。</small>`:'')};
 const PRE={end:['年末の飾り',()=>Y0(nyY())-4*864e5+432e5],eve:['大みそか',()=>Y0(nyY())-5*36e5],count:['カウントダウン（70秒）',()=>Y0(nyY())-7e4],zero:['0時の10秒前',()=>Y0(nyY())-11e3],new:['初日の出',()=>Y0(nyY())+9*36e5]},nyY=()=>{const d=new Date(Date.now()+tm.off+324e5);return d.getUTCFullYear()+(d.getUTCMonth()<1&&d.getUTCDate()<8?0:1)};
-function preview(k){tm.pv=k?PRE[k][1]()-(Date.now()+tm.off):0;ny.shut='';ny.full=false;go('shop');applyTheme();nyTick();if(!k)toast('今の時刻に戻しました')}
+function preview(k){if(k&&!can())return toast('試せるのは管理者だけです');tm.pv=k?PRE[k][1]()-(Date.now()+tm.off):0;ny.shut='';ny.full=false;go('shop');applyTheme();nyTick();if(!k)toast('今の時刻に戻しました')}
 const applyTheme=()=>{if(!S||!stage)return;const w=S.event!==false&&nyWhen(),auto=S.theme==='auto';let k=auto||tm.pv?season(jst()):S.theme||'off';if(!w&&auto&&(k==='newyear'||k==='yearend'))k='winter';const nt=w&&w.k==='new'&&w.left>-9e4;stage.theme(nt&&k==='newyear'?'yearend':k,nt?'eve':w?w.k:'')};
 /* 音。鐘は、少しずれた高さの音を重ねて長くのばす */
 function bell(){const c=audio();if(!c)return;const t=c.currentTime,o=c.createGain();o.gain.value=.5;o.connect(c.destination);for(const [f,a,d] of [[98,.5,9],[196.8,.34,7],[262,.2,5],[331,.14,3.6],[98.7,.4,9],[523,.07,1.6],[790,.05,.7]]){const s=c.createOscillator(),g=c.createGain();s.frequency.value=f;g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(a,t+.012);g.gain.exponentialRampToValueAtTime(.0001,t+d);s.connect(g).connect(o);s.start(t);s.stop(t+d)}stage&&stage.bell()}
@@ -16,7 +16,7 @@ function boom(){const c=audio();if(!c)return;const t=c.currentTime,n=c.createBuf
 const nyMode=c=>{document.body.classList.toggle('nyf',c==='nyf');document.body.classList.toggle('nyc',c==='nyc');stage&&stage.cinema(c==='nyf')};
 const ny={full:false,shut:'',num:-1,bell:-1,fire:0,k:'',kk:''};
 const p2=n=>String(n).padStart(2,'0'),busyNow=()=>selling||counting||!$('#got').hidden||!!$('#hold.press')||$('#boot').hidden===false;
-function nyTick(){const E=$('#ny');if(!S)return;const on=S.event!==false||!!tm.pv,w=on?nyWhen():null,k=w?w.k:'';const kk=k+(w&&w.left<=0&&w.left>-9e4?'n':'');if(kk!==ny.kk){ny.kk=kk;applyTheme()}if(k!==ny.k){ny.k=k;if(view==='shop'&&!busyNow())nyBar()}
+function nyTick(){const E=$('#ny');if(!S)return;if(tm.pv&&!can())preview();const on=S.event!==false||!!tm.pv,w=on?nyWhen():null,k=w?w.k:'';const kk=k+(w&&w.left<=0&&w.left>-9e4?'n':'');if(kk!==ny.kk){ny.kk=kk;applyTheme()}if(k!==ny.k){ny.k=k;if(view==='shop'&&!busyNow())nyBar()}
  const L=w?w.left:null,near=L!=null&&L<=36e5&&L>-9e4;if(!near){if(!E.hidden){E.hidden=true;E.className='';E.dataset.m='';nyMode('')}ny.full=false;ny.num=-1;if(!w||k!=='eve')ny.bell=-1;return}
  const s=Math.ceil(L/1000),id=w.y+'';/* 除夜の鐘。0時の少し後が108回目。みんなの画面で同時に鳴る */
  if(L<=107*8e3&&L>-8e3){const b=Math.floor((107*8e3-L)/8e3);if(b!==ny.bell){if(ny.bell>=0&&(s>62||L<0))bell();ny.bell=b}}

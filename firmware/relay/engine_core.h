@@ -124,6 +124,18 @@ static void n_state(napt_e *e, const uint8_t *l4, uint32_t now) {
     if (e->proto == 6 && l4[13] & 5) e->flags |= 2;     // FINかRST
 }
 
+// 名前調べが「jihanki.lan」なら1。これだけは、本物のDNSではなく自販機が答える
+static int n_ours(const uint8_t *udp, int len) {
+    static const char want[] = "\7jihanki\3lan";       // 長さ、名前、長さ、名前、0
+    if (len < 20 + (int)sizeof(want) || udp[10] & 0x80 || n_rd(udp + 12) != 1) return 0;
+    for (unsigned i = 0; i < sizeof(want); i++) {
+        uint8_t c = udp[20 + i];
+        if (c >= 'A' && c <= 'Z') c += 32;
+        if (c != (uint8_t)want[i]) return 0;
+    }
+    return 1;
+}
+
 // 友達から来た通信
 static int napt_out(napt_t *N, uint8_t *p, int have, uint32_t now) {
     if (have < 20) { N->drops++; return NAPT_DROP; }
@@ -132,7 +144,7 @@ static int napt_out(napt_t *N, uint8_t *p, int have, uint32_t now) {
     int ok = n_allowed(N, src) && N->sta;
     if (dst == N->ap) {
         int pr = ok && N->dns ? n_parse(p, have, &l4, &ck, &sp, &dp) : 0;
-        if (pr != 17 || n_rd(dp) != 53) return NAPT_LOCAL;
+        if (pr != 17 || n_rd(dp) != 53 || n_ours(l4, have - (int)(l4 - p))) return NAPT_LOCAL;
         fl = 1; to = N->dns;                            // 許可した友達の名前調べは本物のDNSへ
     } else if (dst == N->sta && dst) {                  // 自販機の「家のWi-Fi側の住所」を開いた。画面だけ通す
         if (n_parse(p, have, &l4, &ck, &sp, &dp) == 6 && n_rd(dp) == 80) return NAPT_LOCAL;

@@ -104,7 +104,7 @@ def sign():
 
 def QR(x, y, size):
     import segno
-    m = [list(r) for r in segno.make("http://jihanki.local/", error="m", micro=False).matrix]; n = len(m); u = size / (n + 4)      # まわりの白いふちは紙の余白と合わせて4マス以上
+    m = [list(r) for r in segno.make("http://jihanki.lan/", error="m", micro=False).matrix]; n = len(m); u = size / (n + 4)      # まわりの白いふちは紙の余白と合わせて4マス以上
     d = ""
     for r in range(n):
         c = 0
