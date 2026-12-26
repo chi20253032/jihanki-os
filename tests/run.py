@@ -184,6 +184,11 @@ def setup_scenario(d):
         ok(call("POST", "/api/setup", B)["_s"] == 200, "設定を送る")
         _until(lambda: call("GET", "/api/setup")["status"]["state"] == "ok"); p.kill()
         c = json.loads((d / "data/config.json").read_text()); ok(c["wifi_ssid"] == "home" and len(c["update_key"]) == 64, "Wi-Fiと更新の鍵を保存")
+        shutil.copy(d / "data/config.json", d / "c.json"); (d / "data/setup_note").write_text(""); p.start(); time.sleep(3.5)
+        ok(call("POST", "/api/rescue", {"do": "back"})["_s"] == 409, "前の版が無ければ戻せない")
+        call("POST", "/api/rescue", {"do": "erase"}); p.p.wait(10); ok(sorted(x.name for x in (d / "data").iterdir()) in (["boot.json"], ["boot.json", "why"]), "ボタンから初期化できる")
+        (d / "data/config.json").write_text(json.dumps({"setup_port": PORT, "setup_dns": PORT + 1, "port": PORT, "health_wait": 1}))
+        p.start(); time.sleep(3.5); ok(not call("GET", "/api/setup")["has_admin"], "初期化すると最初の設定に戻る"); call("POST", "/api/setup", B); _until(lambda: call("GET", "/api/setup")["status"]["state"] == "ok"); p.kill(); c = json.loads((d / "data/config.json").read_text())
         p.boot(); r = call("POST", "/api/login", {"name": "てんちょう", "pw": "secret9"}); ok(r["me"]["admin"], "設定した管理者でログイン")
         S = r["_sid"]; ok(call("POST", "/api/admin/update_source", {"repo": "a/b/c"}, S)["_s"] == 400, "おかしい更新元を断る")
         ok(call("POST", "/api/admin/update_source", {"repo": "me/jihanki-os"}, S)["key"] == c["update_key"], "更新元を保存して鍵を出す")
@@ -336,4 +341,5 @@ def _until(f, n=100):
     raise SystemExit("NG 待っても変わりません")
 
 
-main()
+if __name__ == "__main__":
+    main()

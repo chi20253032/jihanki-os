@@ -52,10 +52,47 @@ class Setup:
 
     async def dispatch(self, req):
         if req.method == "GET" and req.path == "/api/setup":
-            return {"nets": self.nets, "has_admin": self.has_admin, "status": self.status, "note": self.note}
+            return {"nets": self.nets, "has_admin": self.has_admin, "status": self.status, "note": self.note, "can_back": self.can_back()}
         if req.method == "POST" and req.path == "/api/setup":
             return await self.submit(req.body)
+        if req.method == "POST" and req.path == "/api/rescue":
+            return self.rescue(str(req.body["do"]))
         raise ApiError("見つかりません", 404)
+
+    def can_back(self):
+        try:
+            os.stat(self.boot.spare() + "/ok")
+            return True
+        except OSError:
+            return False
+
+    def rescue(self, what):
+        """USBなしの復旧。設定モードに入るには本体のボタンが要る"""
+        if self.status["state"] in ("work", "ok"):
+            raise ApiError("設定の途中です", 409)
+        if what == "back":
+            if not self.can_back():
+                raise ApiError("前の版が残っていません", 409)
+            self.boot.s.update({"active": self.boot.spare()[-1], "trial": None, "tries": 0, "fails": 0, "note": "設定モードから前の版に戻しました"})
+            self.boot.save()
+            try:
+                os.remove(REASK)
+            except OSError:
+                pass
+            why = "前の版に戻しました"
+        elif what == "erase":
+            for n in os.listdir("data"):
+                if n != "boot.json":
+                    os.remove("data/" + n)
+            why = "初期化しました"
+        else:
+            raise ApiError("操作がおかしいです")
+
+        async def later():
+            await asyncio.sleep(1)
+            reset(why)
+        asyncio.create_task(later())
+        return {"ok": True}
 
     async def submit(self, b):
         if self.status["state"] in ("work", "ok"):

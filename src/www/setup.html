@@ -28,6 +28,7 @@ progress{width:100%;height:18px}[hidden]{display:none!important}
 <p>ほかで使っているパスワードは入れないでください。</p></div>
 <button id="go">つなぐ</button></form><p class="msg" id="m" role="status"></p></section>
 <section id="done" hidden><h2>つながりました</h2><p>スマホを家のWi-Fiに戻してから、ブラウザで開いてください。</p><p class="big"><b id="ip"></b></p><p>1分ほどで自販機が動き出します。このアドレスをメモしてください。</p></section>
+<section id="rescue"><h2>困ったとき</h2><button class="sub" id="back" hidden>前の版に戻す</button><button class="sub" id="erase">初期化する（在庫、アカウント、設定を全部消す）</button><p class="msg" id="rm" role="status"></p></section>
 </main><script>
 const $=i=>document.getElementById(i);
 async function api(path,body){const r=await fetch('/api/'+path,body?{method:'POST',headers:{'X-Jihanki':'1'},body:JSON.stringify(body)}:{cache:'no-store'});const d=await r.json();if(!r.ok)throw Object.assign(new Error(d.error),{api:1});return d}
@@ -35,8 +36,9 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function say(id,t,bad){$(id).textContent=t;$(id).className='msg'+(bad?' bad':'')}
 
 async function load(){try{const d=await api('setup');$('net').replaceChildren(...d.nets.map(n=>new Option(n,n)),new Option('ほかのWi-Fi名を入れる',''));
-$('adm').hidden=d.has_admin;$('name').required=$('pw').required=!d.has_admin;if(d.note){$('note').hidden=false;$('note').textContent=d.note}pick();show(d.status)}catch(e){await wait(1500);load()}}
+$('adm').hidden=d.has_admin;$('name').required=$('pw').required=!d.has_admin;if(d.note){$('note').hidden=false;$('note').textContent=d.note}$('back').hidden=!d.can_back;pick();show(d.status)}catch(e){await wait(1500);load()}}
 function pick(){$('otherL').hidden=$('net').value!=='';$('other').required=$('net').value===''}
+let armed='';for(const k of ['back','erase'])$(k).onclick=async()=>{if(armed!==k){armed=k;say('rm',k==='erase'?'元に戻せません。本当に消すなら、もう一度押してください':'もう一度押すと、前の版に戻します',1);return}try{await api('rescue',{do:k});say('rm','再起動しています。1分ほど待ってください')}catch(e){say('rm',e.message,1)}armed=''};
 $('net').onchange=pick;$('see').onchange=e=>$('pass').type=e.target.checked?'text':'password';let polling=0;
 function show(s){if(s.state==='ok'){$('form').hidden=true;$('done').hidden=false;$('ip').textContent='http://'+s.ip+'/'}
 else if(s.state==='fail'){$('go').disabled=false;say('m',({auth:'パスワードがちがうようです。「文字を見せる」で確認してください',none:'そのWi-Fiが見つかりません。Picoをルーターに近づけるか、2.4GHzの名前を選んでください',noip:'Wi-Fiには入れましたが、アドレスをもらえませんでした。ルーターの接続制限を確認してください'}[s.why]||'つながりませんでした。ルーターの近くでもう一度試してください'),1)}

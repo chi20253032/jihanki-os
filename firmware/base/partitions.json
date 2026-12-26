@@ -1,0 +1,8 @@
+{
+  "version": [1, 0],
+  "unpartitioned": { "families": ["absolute"], "permissions": { "secure": "rw", "nonsecure": "rw", "bootloader": "rw" } },
+  "partitions": [
+    { "name": "Base A", "id": 0, "start": "8K", "size": "1016K", "families": ["rp2350-arm-s"], "permissions": { "secure": "rw", "nonsecure": "rw", "bootloader": "rw" } },
+    { "name": "Base B", "id": 0, "start": "1024K", "size": "1024K", "families": ["rp2350-arm-s"], "permissions": { "secure": "rw", "nonsecure": "rw", "bootloader": "rw" }, "link": ["a", 0] }
+  ]
+}

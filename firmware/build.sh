@@ -1,9 +1,21 @@
 #!/bin/sh
-# 中継つきの本体を作る: sh firmware/build.sh  （arm-none-eabi-gcc と cmake が必要）
+# 土台（MicroPython本体）を作る: sh firmware/build.sh 番号   （arm-none-eabi-gcc と cmake が必要）
+# 番号1はUSB用。2から先はWi-Fiで配る用（お試し起動つき）。900は「戻る機能」の試験用
 set -e
+n=${1:?番号を付けてください}
 here=$(cd "$(dirname "$0")" && pwd)
-git clone -q --depth 1 -b v1.26.1 https://github.com/micropython/micropython.git /tmp/jihanki-mp
-cd /tmp/jihanki-mp && make -C ports/rp2 BOARD=RPI_PICO2_W submodules && git apply "$here/micropython.patch"
-(cd lib/cyw43-driver && git apply "$here/cyw43.patch")
-make -C mpy-cross -j2 && cd ports/rp2
-make BOARD=RPI_PICO2_W USER_C_MODULES="$here/relay/micropython.cmake" -j2
+w=/tmp/jihanki-mp
+if [ ! -d $w ]; then
+  git clone -q --depth 1 -b v1.26.1 https://github.com/micropython/micropython.git $w
+  cd $w && make -C ports/rp2 BOARD=RPI_PICO2_W submodules && git apply "$here/micropython.patch"
+  (cd lib/cyw43-driver && git apply "$here/cyw43.patch")
+  make -C mpy-cross -j2
+fi
+python3 "$here/../tools/make_factory.py" $w/../jh_frozen
+tbyb=1; broken=0; [ "$n" = 1 ] && tbyb=0; [ "$n" = 900 ] && broken=1
+cd $w/ports/rp2
+o="BOARD=RPI_PICO2_W BUILD=build-base USER_C_MODULES=$here/base/micropython.cmake FROZEN_MANIFEST=$here/base/manifest.py"
+CMAKE_ARGS="-DJIHANKI_BASE=$n -DJIHANKI_TBYB=$tbyb -DJIHANKI_BROKEN=$broken" make $o -j2
+mkdir -p "$here/dist"
+[ "$n" = 1 ] || cp build-base/firmware.bin "$here/dist/$([ "$n" = 900 ] && echo broken || echo base)-$n.bin"
+echo "できました: $w/ports/rp2/build-base/firmware.bin"

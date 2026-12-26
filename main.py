@@ -62,6 +62,14 @@ class Boot:
                 s["active"] = old
                 s["fails"] = 1
                 s["note"] = "起動に続けて失敗したので、もう一方の版に切り替えました"
+        if s["fails"] > 14 or not (exists("slot_a/ok") or exists("slot_b/ok")):
+            try:                        # どちらの版も動かない。土台に入っているOSを入れ直す
+                import jihanki_fs
+                jihanki_fs.factory(True)
+                s.update({"active": "a", "trial": None, "tries": 0, "fails": 1, "note": "両方の版が動かないので、OSを入れ直しました"})
+                self.is_trial = False
+            except (ImportError, OSError) as e:
+                print("factory:", repr(e))
         self.slot = s["trial"] if self.is_trial else s["active"]
         self.save()
         return "slot_" + self.slot
@@ -121,6 +129,11 @@ def run():
     boot.arm()
     try:
         sys.path.insert(0, slot)
+        try:
+            import basectl
+            basectl.feed()      # お試しの土台なら、OSを読み込む時間を確保する
+        except ImportError:
+            pass
         import app
         app.run(boot, slot)
     except KeyboardInterrupt:

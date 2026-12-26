@@ -2,7 +2,7 @@ name: 自販機の更新を公開
 on:
   push:
     branches: [main]
-    paths: ["src/**", "VERSION", "NOTES"]
+    paths: ["src/**", "VERSION", "NOTES", "firmware/dist/**"]
   workflow_dispatch:
 permissions:
   contents: write
@@ -19,6 +19,8 @@ jobs:
           gcc -w -O1 -fsanitize=address,undefined firmware/relay/test_engine.c -o /tmp/nt && /tmp/nt
           python3 tools/make_ui.py && git diff --exit-code src/www/index.html
           python3 tests/run.py
+          python3 tests/base.py
+          CUTS=30 python3 tests/move.py
       - name: 作って署名
         env:
           UPDATE_KEY: ${{ secrets.UPDATE_KEY }}

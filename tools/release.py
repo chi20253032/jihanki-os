@@ -32,6 +32,18 @@ def signed_text(m):
     return "\n".join(lines).encode()
 
 
+def base_entry(out, key, name):
+    """firmware/dist の土台を配布用に置き、署名した情報を返す"""
+    b = (ROOT / "firmware/dist" / name).read_bytes()
+    n = int("".join(c for c in name if c.isdigit()))
+    (out / "base").mkdir(parents=True, exist_ok=True)
+    (out / "base" / name).write_bytes(b)
+    e = {"n": n, "size": len(b), "sha256": hashlib.sha256(b).hexdigest(), "path": "base/" + name}
+    text = "jihanki-base-1\n%d\n%d\n%s\n%s" % (e["n"], e["size"], e["sha256"], e["path"])     # src/base.py と同じ形
+    e["sign"] = hmac.new(key.encode(), text.encode(), hashlib.sha256).hexdigest()
+    return e
+
+
 def release(out, build, key):
     out = pathlib.Path(out)
     slot = out / str(build)
@@ -43,6 +55,11 @@ def release(out, build, key):
         files.append({"path": p.relative_to(slot).as_posix(), "size": len(b), "sha256": hashlib.sha256(b).hexdigest()})
     m = {"version": version, "build": build, "notes": notes, "files": files}
     m["sign"] = hmac.new(key.encode(), signed_text(m), hashlib.sha256).hexdigest()
+    dist = sorted((ROOT / "firmware/dist").glob("base-*.bin"), key=lambda p: int(p.stem.split("-")[1]))
+    if dist:
+        m["base"] = base_entry(out, key, dist[-1].name)
+    if (ROOT / "firmware/dist/broken-900.bin").exists():
+        m["base_test"] = base_entry(out, key, "broken-900.bin")
     (out / "manifest.json").write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
     return m
 

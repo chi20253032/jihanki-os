@@ -11,9 +11,11 @@ import crypt
 import portal
 import setup_ap
 import updater
+import base
+from base import Base
 from drivers import Hardware
 from guard import Guard
-from kernel import BOOTS, Kernel, append, last_boot, now, reset, today
+from kernel import BOOTS, Kernel, append, last_boot, now, reset, take, today
 from store import Store, load_config
 from web import ApiError, Server
 
@@ -73,6 +75,7 @@ class App:
         self.web = Server(self.dispatch, slot, self.k.log)
         self.web.test = bool(self.cfg.get("test"))
         self.guest = portal.Guest(self.d["settings"], self.wlan, self.k.log, self.cfg.get("guest_dns", 53))
+        self.base = Base(self.k.log)
         self.guard = Guard(self.k.log)
         self.web.guard = self.guard
         self.token = "%s-%s" % (self.ver["version"], self.ver["build"])
@@ -646,6 +649,7 @@ class App:
                     "slot": self.boot.slot, "note": self.boot.s["note"], "tasks": self.k.tasks, "clock": now()},
             "events": self.k.events[-30:], "alerts": self.alerts(), "boots": self.boots(), "notices": self.notices, "blocked": self.guard.list(), "blocks": self.guard.count,
             "wifi": {"ssid": self.cfg.get("wifi_ssid", ""), "spare": (self.cfg.get("spare") or {}).get("ssid", ""), "now": self.wifi_state}, "version": self.ver, "update": self.upd,
+            "base": {"ok": self.base.ok, "n": self.base.number, "part": "AB"[self.base.part], "trial": self.base.trial, "note": self.base.s["note"]},
             "repo": self.cfg.get("repo", ""), "can_update": bool(self.cfg.get("update_url")),
         }
 
@@ -857,7 +861,8 @@ class App:
             raise ApiError(str(e))
         except (OSError, asyncio.TimeoutError, EOFError) as e:
             raise ApiError("GitHubにつながりません（%r）" % e)
-        self.upd["found"] = {"version": m["version"], "build": m["build"], "notes": m["notes"]} if newer else None
+        b = self.base.newer(m)
+        self.upd["found"] = {"version": m["version"], "build": m["build"], "notes": m["notes"], "os": newer, "base": b["n"] if b else None} if newer or b else None
         return {"found": self.upd["found"]}
 
     async def update_apply(self, req, uid):
@@ -866,28 +871,58 @@ class App:
         if self.boot.is_trial:
             raise ApiError("新しい版の動作確認中です。1分ほど待ってください", 409)
         self.busy = "update"
+        if self.base.trial:
+            raise ApiError("新しい土台の動作確認中です。4分ほど待ってください", 409)
+        test = bool(req.body.get("test"))
         self.upd = {"state": "work", "progress": 0, "found": self.upd["found"]}
         self.jobs += 1
-        self.k.spawn("更新%d" % self.jobs, lambda: self.do_update(base))
+        self.k.spawn("更新%d" % self.jobs, lambda: self.do_update(base, test))
         return {"ok": True}
 
-    async def do_update(self, base):
+    async def t_base_next(self):
+        """OSの更新のあと、続けて土台も上げる"""
+        await asyncio.sleep(self.cfg.get("base_wait", 15))
+        for _ in range(60):
+            if self.wlan.isconnected() and not self.lock.locked():
+                break
+            await asyncio.sleep(2)
+        self.busy = "update"
+        self.upd = {"state": "work", "progress": 0, "found": None}
+        await self.do_update(self.update_base(), False)
+
+    async def do_update(self, base, test=False):
         async with self.lock:
             self.busy = "update"
             try:
                 m = await updater.latest(base)
-                if not updater.check(m, self.cfg["update_key"], self.ver["build"]):
-                    raise updater.UpdateError("もう最新です")
+                newer = updater.check(m, self.cfg["update_key"], self.ver["build"])
 
                 def progress(n):
                     self.upd["progress"] = n
+                if test or not newer:
+                    b = m.get("base_test") if test else self.base.newer(m)
+                    if not b or not self.base.ok:
+                        raise updater.UpdateError("もう最新です")
+                    if self.guest.up:
+                        self.guest.relay.stop()     # 書き込み中は中継を休む
+                    await self.base.install(base, b, self.cfg["update_key"], progress)
+                    self.st.save()
+                    self.upd["state"] = "reboot"
+                    await self.base.launch(b)
+                    raise updater.UpdateError(self.base.s["note"])
                 await updater.install(base, m, self.boot.spare(), progress)
                 self.boot.stage()
+                if self.base.newer(m):
+                    with open("data/base_next", "w") as f:
+                        f.write("1")
                 self.upd["state"] = "reboot"
                 self.k.log("info", "更新 %s を入れました。再起動します" % m["version"])
                 await asyncio.sleep(3)
                 reset("更新のため再起動しました")
             except (updater.UpdateError, OSError, asyncio.TimeoutError, EOFError, KeyError, TypeError) as e:
+                if self.guest.up:
+                    self.guest.relay.start()
+                    self.guest_rebind()
                 self.upd["state"] = "失敗: " + (str(e) or "通信エラー")
                 self.k.log("warn", "更新に失敗: %r" % e)
             finally:
@@ -1016,6 +1051,16 @@ class App:
                 self.k.log("error", "新しい版が正しく動かないので、やり直します")
                 reset("新しい版が正しく動きませんでした")
         self.boot.healthy()
+        if self.base.trial:         # 新しい土台は、Wi-Fiと画面が動いて初めて正式採用
+            for _ in range(self.cfg.get("base_health", 45)):
+                if self.wlan.isconnected() and await self.self_test():
+                    self.base.healthy()
+                    break
+                await asyncio.sleep(5)
+            else:
+                self.base.back("新しい土台でWi-Fiにつながらないので、前の土台に戻します")
+        elif take("data/base_next"):
+            self.k.spawn("土台の更新", self.t_base_next)
         self.k.log("info", "起動確認OK（%s）" % self.ver["version"])
         await asyncio.sleep(600)
         if self.d["guest"].get("bad"):          # 10分もったら、止まった回数を忘れる
@@ -1060,6 +1105,7 @@ class App:
             self.k.spawn("中継の合図", self.t_relay)
         await self.hw.center(self.d["servos"])
         srv = await self.web.start(self.port)
+        self.base.start()
         self.k.spawn("Wi-Fi", self.t_wifi)
         self.guest.on_up = self.guest_rebind
         self.k.spawn("友達Wi-Fi", self.guest.run)
@@ -1085,6 +1131,7 @@ def bootsel_held():
 
 
 def run(boot, slot):
+    base.early()
     try:
         network.country("JP")           # 日本のチャンネル12・13も使えるようにする
         network.hostname("jihanki")

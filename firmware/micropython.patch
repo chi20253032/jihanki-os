@@ -1,3 +1,15 @@
+diff --git a/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.h b/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.h
+index fe688c2..29d046d 100644
+--- a/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.h
++++ b/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.h
+@@ -1,6 +1,6 @@
+ // Board and hardware specific configuration
+ #define MICROPY_HW_BOARD_NAME                   "Raspberry Pi Pico 2 W"
+-#define MICROPY_HW_FLASH_STORAGE_BYTES          (PICO_FLASH_SIZE_BYTES - 1536 * 1024)
++#define MICROPY_HW_FLASH_STORAGE_BYTES          (PICO_FLASH_SIZE_BYTES)  // 区画は jihanki_fs.py が分ける
+ 
+ // Enable networking.
+ #define MICROPY_PY_NETWORK 1
 diff --git a/ports/rp2/lwip_inc/lwipopts.h b/ports/rp2/lwip_inc/lwipopts.h
 index da45a57..e817fee 100644
 --- a/ports/rp2/lwip_inc/lwipopts.h
@@ -43,3 +55,58 @@ index 1ffcabd..f4a9a0a 100644
  
      #if MICROPY_HW_ENABLE_PSRAM
      if (psram_size) {
+diff --git a/ports/rp2/modules/_boot.py b/ports/rp2/modules/_boot.py
+index 71cb28d..f046b9d 100644
+--- a/ports/rp2/modules/_boot.py
++++ b/ports/rp2/modules/_boot.py
+@@ -1,15 +1,4 @@
+-import vfs
+-import machine, rp2
++import jihanki_fs
+ 
+-
+-# Try to mount the filesystem, and format the flash if it doesn't exist.
+-# Note: the flash requires the programming size to be aligned to 256 bytes.
+-bdev = rp2.Flash()
+-try:
+-    fs = vfs.VfsLfs2(bdev, progsize=256)
+-except:
+-    vfs.VfsLfs2.mkfs(bdev, progsize=256)
+-    fs = vfs.VfsLfs2(bdev, progsize=256)
+-vfs.mount(fs, "/")
+-
+-del vfs, bdev, fs
++jihanki_fs.boot()
++del jihanki_fs
+diff --git a/ports/rp2/rp2_flash.c b/ports/rp2/rp2_flash.c
+index 4d41d45..f7ff55f 100644
+--- a/ports/rp2/rp2_flash.c
++++ b/ports/rp2/rp2_flash.c
+@@ -62,6 +62,9 @@ static_assert(MICROPY_HW_FLASH_STORAGE_BYTES % 4096 == 0, "Flash storage size mu
+ #endif
+ #endif
+ 
++// 土台が2つの区画のどちらで動いていても、フラッシュ全体を本当の番地で読む (jihanki-os)
++#define FLASH_READ_BASE XIP_NOCACHE_NOALLOC_NOTRANSLATE_BASE
++
+ #ifndef MICROPY_HW_FLASH_STORAGE_BASE
+ #define MICROPY_HW_FLASH_STORAGE_BASE (PICO_FLASH_SIZE_BYTES - MICROPY_HW_FLASH_STORAGE_BYTES)
+ #endif
+@@ -245,7 +248,7 @@ static mp_obj_t rp2_flash_make_new(const mp_obj_type_t *type, size_t n_args, siz
+ static mp_int_t rp2_flash_get_buffer(mp_obj_t self_in, mp_buffer_info_t *bufinfo, mp_uint_t flags) {
+     rp2_flash_obj_t *self = MP_OBJ_TO_PTR(self_in);
+     if (flags == MP_BUFFER_READ) {
+-        bufinfo->buf = (void *)(XIP_BASE + self->flash_base);
++        bufinfo->buf = (void *)(FLASH_READ_BASE + self->flash_base);
+         bufinfo->len = self->flash_size;
+         bufinfo->typecode = 'B';
+         return 0;
+@@ -263,7 +266,7 @@ static mp_obj_t rp2_flash_readblocks(size_t n_args, const mp_obj_t *args) {
+     if (n_args == 4) {
+         offset += mp_obj_get_int(args[3]);
+     }
+-    memcpy(bufinfo.buf, (void *)(XIP_BASE + self->flash_base + offset), bufinfo.len);
++    memcpy(bufinfo.buf, (void *)(FLASH_READ_BASE + self->flash_base + offset), bufinfo.len);
+     // mp_event_handle_nowait() is called here to avoid a fail in registering
+     // USB at boot time, if the board is busy loading files or scanning the file
+     // system. mp_event_handle_nowait() will call the TinyUSB task if needed.
