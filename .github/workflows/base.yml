@@ -2,7 +2,7 @@ name: 土台を作って試す
 on:
   push:
     branches: [main]
-    paths: ["firmware/**", "!firmware/dist/**", "src/base.py", "tests/base.py", "tests/move.py"]
+    paths: ["firmware/**", "!firmware/dist/**", "src/**", "tools/make_factory.py", "tests/base.py", "tests/move.py"]
   workflow_dispatch:
 permissions:
   contents: read

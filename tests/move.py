@@ -75,18 +75,20 @@ for k in range(1, total + 1, step):
     if n % 20 == 0: gc.collect()
 print("OK %d通りの瞬間に電源を切っても、データが全部残る" % n)
 rp2.M[:] = b"\\xff" * len(rp2.M); fs, did = J.prepare(); assert did == "new"; print("OK まっさらな本体")
-import jihanki_factory as F
+import jihanki_factory as F, deflate, io
+WANT = [(n, deflate.DeflateIO(io.BytesIO(b), deflate.ZLIB).read() if z else b) for n, b, z in F.FILES]
+assert all(len(b) == z for (n, b), (_, _, z) in zip(WANT, F.FILES) if z)
 def put(x):
     f = _o("/f/slot_a/version.json", "w"); f.write(x); f.close()
 vfs.mount(fs, "/f"); import os as O
 class P:                                        # 置き場の頭に /f を付けて factory() を試す
     def __getattr__(s, k): return (lambda *a: getattr(O, k)(*["/f" + x for x in a]))
 J.os = P(); _o = open; J.open = lambda p, m="r": _o("/f" + p, m)
-assert J.factory() and _o("/f/main.py", "rb").read() == F.MAIN and all(_o("/f/slot_a/" + n, "rb").read() == b for n, b in F.FILES) and _o("/f/slot_a/ok").read() == "0"
+assert J.factory() and _o("/f/main.py", "rb").read() == F.MAIN and all(_o("/f/slot_a/" + n, "rb").read() == b for n, b in WANT) and _o("/f/slot_a/ok").read() == "0"
 assert not J.factory()
 put('{"version": "2.0.3", "build": 4}'); assert J.upgrade() and not J.upgrade()
 import json
-assert json.loads(_o("/f/data/boot.json").read())["trial"] == "b" and all(_o("/f/slot_b/" + n, "rb").read() == b for n, b in F.FILES) and _o("/f/slot_b/ok").read() == "0"
+assert json.loads(_o("/f/data/boot.json").read())["trial"] == "b" and all(_o("/f/slot_b/" + n, "rb").read() == b for n, b in WANT) and _o("/f/slot_b/ok").read() == "0"
 put('{"version": "99.0.0", "build": 4}'); assert not J.upgrade(); print("OK 引っ越しのとき、古いOSのときだけ新しいOSを試す")
 print("OK OSが無ければ、土台に入っているOSを入れる")
 '''.replace("CUTS", str(int(os.environ.get("CUTS", "150")))))

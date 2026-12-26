@@ -190,14 +190,27 @@ def exists(path):
 
 
 def install(slot, F):
+    import deflate
+    import io
     for d in ("/data", slot, slot + "/www"):
         if not exists(d):
             os.mkdir(d)
     if exists(slot + "/ok"):
         os.remove(slot + "/ok")
-    for name, data in F.FILES:
+    for name, data, size in F.FILES:        # sizeがあるものは縮めてある。少しずつ戻して書く
         with open(slot + "/" + name, "wb") as f:
-            f.write(data)
+            if not size:
+                f.write(data)
+                continue
+            z = deflate.DeflateIO(io.BytesIO(data), deflate.ZLIB)
+            while True:
+                b = z.read(1024)
+                if not b:
+                    break
+                f.write(b)
+                size -= len(b)
+            if size:
+                raise OSError("土台の中のOSが壊れています")
     with open(slot + "/ok", "w") as f:
         f.write(str(F.BUILD))
 
