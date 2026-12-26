@@ -16,7 +16,7 @@ from base import Base
 from drivers import Hardware
 from guard import Guard
 from kernel import BOOTS, Kernel, append, last_boot, now, reset, take, today
-from store import Store, load_config
+from store import Store, arms, load_config
 from web import ApiError, Server
 
 SALES = "data/sales.jsonl"
@@ -210,6 +210,7 @@ class App:
             raise ApiError("控えのファイルではないか、壊れています")
         for k in ("products", "lanes", "servos", "users", "next_id", "days"):
             self.d[k] = d[k]
+        arms(self.d)
         for k in self.d["settings"]:
             if k in d["settings"]:
                 self.d["settings"][k] = d["settings"][k]
@@ -717,7 +718,7 @@ class App:
         if "guest" in b:
             lane["guest"] = bool(b["guest"])
         if "angle" in b:
-            lane["angle"] = number(b["angle"], 5, 175, "角度")
+            lane["angle"] = number(b["angle"], 45, 135, "角度")
         self.d["lanes"][i] = lane
         self.st.save()
         return {"ok": True}
@@ -1062,10 +1063,31 @@ class App:
         elif take("data/base_next"):
             self.k.spawn("土台の更新", self.t_base_next)
         self.k.log("info", "起動確認OK（%s）" % self.ver["version"])
-        await asyncio.sleep(600)
+        await asyncio.sleep(self.cfg.get("old_wait", 600))
+        self.drop_old()
         if self.d["guest"].get("bad"):          # 10分もったら、止まった回数を忘れる
             self.d["guest"]["bad"] = 0
             self.st.save()
+
+    def drop_old(self):
+        """10分無事に動いたら、3.0より前の版を消す。両方だめになったときは土台の中のOSを入れ直せる"""
+        if not self.base.ok or self.base.trial or self.boot.is_trial:
+            return
+        old = self.boot.spare()
+        try:
+            os.stat(old + "/ok")
+            with open(old + "/version.json") as f:
+                v = json.load(f)["version"]
+        except (OSError, ValueError, KeyError):
+            return
+        if int(v.split(".")[0]) >= 3 or int(self.ver["version"].split(".")[0]) < 3:
+            return
+        os.remove(old + "/ok")              # これが無い版は、もう起動されない
+        for d in (old + "/www", old):
+            for n in os.listdir(d):
+                if n != "www":
+                    os.remove(d + "/" + n)
+        self.k.log("info", "古い版（%s）を消しました" % v)
 
     async def self_test(self):
         try:

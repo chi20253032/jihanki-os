@@ -16,12 +16,12 @@ DEFAULT = {
         "4": {"name": "Qoo りんご", "price": 130, "size": "L", "temp": "cold", "liquid": "#f0dc8c", "label": "#d9343f", "cap": "#2f6fd0"},
     },
     "lanes": [
-        {"p": "1", "stock": 0, "on": True, "angle": 10},
-        {"p": "2", "stock": 0, "on": True, "angle": 170},
-        {"p": "3", "stock": 0, "on": True, "angle": 10},
-        {"p": "4", "stock": 0, "on": True, "angle": 170},
-        {"p": None, "stock": 0, "on": True, "angle": 10},
-        {"p": None, "stock": 0, "on": True, "angle": 170},
+        {"p": "1", "stock": 0, "on": True, "angle": 52},
+        {"p": "2", "stock": 0, "on": True, "angle": 128},
+        {"p": "3", "stock": 0, "on": True, "angle": 52},
+        {"p": "4", "stock": 0, "on": True, "angle": 128},
+        {"p": None, "stock": 0, "on": True, "angle": 52},
+        {"p": None, "stock": 0, "on": True, "angle": 128},
     ],
     "servos": [{"home": 90, "hold": 600, "size": "L"} for _ in range(3)],
     "users": {},
@@ -32,6 +32,13 @@ DEFAULT = {
     "guest": {"day": "", "total": 0, "dev": {}},
     "pending": None,
 }
+
+
+def arms(d):
+    """棒がシーソーや壁に当たらない角度にそろえる（前の版の初期値 10/170 は新しい初期値へ）"""
+    for x in d["lanes"]:
+        a = x["angle"]
+        x["angle"] = {10: 52, 170: 128}.get(a, max(45, min(135, a)))
 
 
 class Store:
@@ -54,6 +61,7 @@ class Store:
         for k, v in self.d["sessions"].items():         # 古い形のログイン情報を引っ越す
             self.d["sess"][k] = v if isinstance(v, dict) else {"u": v, "t": 0, "ip": "", "d": "前からの端末"}
         self.d["sessions"] = {}
+        arms(self.d)
         self.saves = 0
         if self.recovered:
             os.rename(self._tmp(), FILE)        # 控えは残したまま直す

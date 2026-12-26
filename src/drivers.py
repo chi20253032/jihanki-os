@@ -50,8 +50,10 @@ class Hardware:
         try:
             self.set(n, angle)
             await wait(hold)
-            self.set(n, home)
-            await wait(500)
+            for k in range(1, 31):              # 0.6秒かけて戻す。速いと勢いで反対の列に当たる
+                self.set(n, angle + (home - angle) * k // 30)
+                await wait(20)
+            await wait(300)
         finally:
             self.set(n, home)
             await asyncio.sleep_ms(100)

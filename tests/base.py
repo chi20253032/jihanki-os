@@ -93,7 +93,7 @@ def main():
             super().do_GET()
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
     (d / "data/config.json").write_text(json.dumps({"wifi_ssid": "x", "wifi_pass": "x", "update_key": KEY, "setup_code": "123456", "port": PORT, "test": True, "guest_dns": PORT + 1,
-        "health_wait": 1, "base_wait": 1, "base_health": 2, "update_url": "http://127.0.0.1:%d/" % srv.server_port}))
+        "health_wait": 1, "base_wait": 1, "old_wait": 2, "base_health": 2, "update_url": "http://127.0.0.1:%d/" % srv.server_port}))
     def entry(n, kind="G", bad=False):
         b = image(n, kind); p = "base/x-%d.bin" % n; (rel / p).write_bytes(b)
         e = {"n": n, "size": len(b), "sha256": hashlib.sha256(b).hexdigest(), "path": p}
@@ -105,6 +105,7 @@ def main():
         if base: m["base"] = base
         if test: m["base_test"] = test
         (rel / "manifest.json").write_text(json.dumps(m))
+    shutil.copytree(d / "slot_a", d / "slot_b"); (d / "slot_b/version.json").write_text('{"version": "2.0.3", "build": 4}')
     c = Chip(d); c.power(); c.settle()
     try:
         A = call("POST", "/api/register", {"name": "おや", "pw": "secret1", "code": "123456"})["_sid"]; call("POST", "/api/admin/lane", {"i": 0, "stock": 7}, A); time.sleep(2)
@@ -118,6 +119,7 @@ def main():
                 time.sleep(.2)
             c.settle(); time.sleep(3); return ""
         ok(adm()["base"]["n"] == 1, "土台1で動いている")
+        time.sleep(3); ok(not (d / "slot_b/ok").exists() and not (d / "slot_b/app.py").exists() and call("GET", "/api/state")["lanes"], "無事に動いたら、3.0より前の版を消す")
         manifest(5, entry(2, bad=True)); ok("署名" in go(), "にせの土台を断る")
         e = entry(2); (rel / e["path"]).write_bytes(image(2)[:-1] + b"X"); manifest(5, e); ok("壊れて" in go() and c.img(1) is None, "壊れた土台は起動できない状態のまま")
         manifest(5, entry(2)); f0 = call("POST", "/api/admin/update_check", {}, A)["found"]; ok(f0["base"] == 2 and not f0["os"], "土台だけの更新を見つける")

@@ -241,7 +241,8 @@ def scenario(p, d, rel):
     ok(s["lanes"][0]["stock"] == 0 and sum(x["balance"] for x in s["users"].values()) == 1850 and not s["pending"], "在庫と残高がぴったり")
     again = call("POST", "/api/buy", {**P, "rid": win}, sid); ok(again["ok"] and json.loads((d / "data/state.json").read_text())["lanes"][0]["stock"] == 0, "同じ注文を送り直しても二重に買わない")
     ok("売り切れ" in call("POST", "/api/buy", {**P, "rid": "r3"}, U)["error"], "売り切れ")
-    sv = re.findall(r"SERVO (\d+) (\d+)", p.text()); ok(("2", "605555") in sv and sv[-1][1] == "0", "正しいサーボが動いて止まる")
+    sv = re.findall(r"SERVO (\d+) (\d+)", p.text()); ok(("2", "1048888") in sv and sv[-1][1] == "0", "正しいサーボが動いて止まる")
+    v = [int(b) for a, b in sv if a == "2" and b != "0"]; v = v[max(i for i, x in enumerate(v) if x == 1048888):]; ok(len(v) > 28 and v == sorted(v) and v[-1] == 1450000 and max(b - a for a, b in zip(v, v[1:])) < 40000, "棒はゆっくり真ん中へ戻る")
     # 落下センサー
     call("POST", "/api/admin/settings", {"sensor": True}, A); Q = {"lane": 1, "price": 150, "p": "お～いお茶"}
     before = call("GET", "/api/state", sid=U)["me"]["balance"]; r = call("POST", "/api/buy", {**Q, "rid": "s1"}, U)
@@ -267,6 +268,8 @@ def scenario(p, d, rel):
     call("POST", "/api/admin/settings", {"name": "かえた"}, A); ok("壊れて" in call("POST", "/api/admin/restore", {"data": {}}, A)["error"], "おかしい控えを断る")
     big = {**bk, "pad": "x" * 9000}; ok(call("POST", "/api/admin/restore", big, U)["_s"] == 400, "一般は大きい内容を送れない")
     ok(call("POST", "/api/admin/restore", big, A)["_s"] == 200 and call("GET", "/api/state")["name"] == "おうち自販機", "控えから復元")
+    old = json.loads(json.dumps(bk)); old["data"]["lanes"][0]["angle"] = 10; old["data"]["lanes"][1]["angle"] = 170; call("POST", "/api/admin/restore", old, A)
+    ok([x["angle"] for x in json.loads((d / "data/state.json").read_text())["lanes"][:2]] == [52, 128] and call("POST", "/api/admin/lane", {"i": 0, "angle": 20}, A)["_s"] != 200, "前の版の角度は、棒が当たらない角度に直る")
     A = call("POST", "/api/login", {"name": "おや", "pw": "secret1"})["_sid"]; U = call("POST", "/api/login", {"name": "こ", "pw": "secret2"})["_sid"]
     # 友達
     G = "192.168.4.16"

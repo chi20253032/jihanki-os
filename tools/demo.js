@@ -3,7 +3,7 @@ window.demoApi=(()=>{
 const w=ms=>new Promise(r=>setTimeout(r,ms)),err=(m,s=409)=>{throw Object.assign(new Error(m),{status:s})},now=()=>Math.floor(Date.now()/1000);
 const P=(name,price,liquid,label,cap,size='L',temp='cold')=>({name,price,size,temp,liquid,label,cap});
 const D={products:{1:P('ONICHA コーン茶',150,'#d79a2b','#f2c230','#3a2a1c'),2:P('お～いお茶',150,'#a9b83e','#1f7a45','#f4f6f2'),3:P('むぎ茶',130,'#9a4f1c','#c8372d','#f4f6f2'),4:P('Qoo りんご',130,'#f0dc8c','#d9343f','#2f6fd0','S')},
-lanes:[['1',5,10],['2',4,170],['3',5,10],['1',1,170],['4',3,10],[null,0,170]].map(([p,stock,angle])=>({p,stock,angle,on:true,guest:true})),servos:['L','L','S'].map(size=>({home:90,hold:600,size})),
+lanes:[['1',5,52],['2',4,128],['3',5,52],['1',1,128],['4',3,52],[null,0,128]].map(([p,stock,angle])=>({p,stock,angle,on:true,guest:true})),servos:['L','L','S'].map(size=>({home:90,hold:600,size})),
 settings:{name:'おうち自販機',reg_open:true,sensor:false,welcome:0,guest_on:false,guest_pass:'',guest_points:300,guest_limit:2,guest_total:10,guest_net:true},
 users:[{id:'100',name:'てんちょう',balance:2000,admin:true},{id:'101',name:'おかあさん',balance:450,admin:false}],rows:[],days:{}};
 for(let i=9;i>0;i--){const d=new Date(Date.now()-i*864e5),n=[2,3,1,5,2,4,6,3,2][i-1];D.days[`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`]=[n,n*140]}
