@@ -241,7 +241,7 @@ class App:
             raise ApiError("控えのファイルではないか、壊れています")
         for k in ("products", "lanes", "servos", "users", "next_id", "days"):
             self.d[k] = d[k]
-        for k in ("lane_days", "seed", "asks", "jams"):
+        for k in ("lane_days", "seed", "asks", "jams", "made"):
             if k in d:
                 self.d[k] = d[k]
         arms(self.d)
@@ -320,7 +320,7 @@ class App:
             raise ApiError("管理者だけが使えます", 403)
         if req.guest and level == 2:
             raise ApiError("友達Wi-Fiからは管理画面を開けません", 403)
-        if level == 2 and req.method == "POST" and req.path not in ("/api/admin/sudo", "/api/admin/test", "/api/admin/update_check", "/api/admin/notices") and not self.has_sudo(req):
+        if level == 2 and req.method == "POST" and req.path not in ("/api/admin/sudo", "/api/admin/test", "/api/admin/make", "/api/admin/update_check", "/api/admin/notices") and not self.has_sudo(req):
             raise ApiError("sudo", 428)         # 画面がパスワードを聞いて、もう一度送る
         return await fn(req, uid)
 
@@ -1206,12 +1206,9 @@ class App:
                 ip = wlan.ifconfig()[0]
                 if ip != shown:
                     shown = ip
-                    if not self.nap:
-                        self.hw.led.on()
                     self.k.log("info", "つながりました http://%s/" % ip)
                 await asyncio.sleep(10 if self.nap else 3)
                 continue
-            self.hw.led.off()
             shown = None
             nets = [(self.cfg["wifi_ssid"], self.cfg["wifi_pass"], self.cfg.get("wifi_sec"))]
             sp = self.cfg.get("spare")
@@ -1248,6 +1245,30 @@ class App:
                 await asyncio.sleep(2)
                 wlan.active(True)
             await asyncio.sleep(min(30, 2 * tries))
+
+    async def t_led(self):
+        """点きっぱなし=普段、4秒に1回ひかる=おやすみ、速い点滅=Wi-Fiが切れている"""
+        led = self.hw.led
+        lit = None
+        while True:
+            if not self.wlan.isconnected():
+                lit = not lit
+                (led.on if lit else led.off)()
+                await asyncio.sleep_ms(150)
+            elif self.nap:
+                led.on()
+                await asyncio.sleep_ms(40)
+                led.off()
+                lit = False
+                for _ in range(8):              # 起きたら、すぐ点ける
+                    await asyncio.sleep_ms(500)
+                    if not self.nap:
+                        break
+            else:
+                if not lit:
+                    led.on()
+                    lit = True
+                await asyncio.sleep_ms(500)
 
     async def t_memory(self):
         """メモリを見張り、足りなくなったら人がいないときに再起動する"""
@@ -1411,6 +1432,7 @@ class App:
         srv = await self.web.start(self.port)
         self.base.start()
         self.k.spawn("Wi-Fi", self.t_wifi)
+        self.k.spawn("ランプ", self.t_led)
         self.guest.on_up = self.guest_rebind
         if not self.safe:
             self.k.spawn("友達Wi-Fi", self.guest.run)

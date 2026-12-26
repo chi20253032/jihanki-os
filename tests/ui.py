@@ -27,7 +27,9 @@ with sync_playwright() as pw:
         g.evaluate("""async([n,p])=>{const s=await(await fetch('/api/state')).json();const r=await fetch('/api/login',{method:'POST',headers:{'X-Jihanki':s.token},body:JSON.stringify({name:n,pw:p})});if(!r.ok)throw new Error(await r.text())}""", [name, pass_])
         g.reload(); g.wait_for_selector("#hold"); g.wait_for_function("document.querySelector('#hold span').textContent.includes('長押し')"); return g
     def hold(g):
-        g.bring_to_front(); g.wait_for_function("()=>!document.querySelector('#hold').disabled&&document.querySelector('#got').hidden", timeout=40000)
+        g.bring_to_front(); 
+        try: g.wait_for_function("()=>!document.querySelector('#hold').disabled&&document.querySelector('#got').hidden", timeout=60000)
+        except Exception: print("--- 押せない:", g.evaluate("[document.querySelector('#hold').outerHTML.slice(0,300),document.querySelector('#got').hidden,document.querySelector('#toast').textContent,localStorage.rsv||'',document.hidden]"), call("GET", "/api/state")["busy"], g.errs if hasattr(g, "errs") else "", P.text()[-600:]); raise
         g.evaluate("()=>{window.P=[];for(const k of ['pointerdown','pointerup','pointercancel','blur'])document.querySelector('#hold').addEventListener(k,e=>P.push(k+Math.round(performance.now())));new MutationObserver(()=>P.push('描き直し'+Math.round(performance.now()))).observe(document.querySelector('#shop'),{childList:true})}")
         x = g.locator("#hold").bounding_box(); g.mouse.move(x["x"] + 60, x["y"] + 30); g.mouse.down(); g.wait_for_timeout(900); g.wait_for_function("()=>!document.querySelector('#hold.press')", timeout=20000); g.mouse.up()       # 描画の遅い試験機でも、長押しが終わるまで待つ
     def done(g, ms=60000): g.wait_for_function("()=>localStorage.rsv===undefined&&document.querySelector('#away').hidden", timeout=ms); g.wait_for_timeout(1500)
@@ -46,6 +48,9 @@ with sync_playwright() as pw:
     off(); has(a, "もうすぐ"); a.wait_for_timeout(300); hold(a); has(a, "予約:"); a.click("#rx"); P.p.wait(30); P.boot(); a.wait_for_timeout(9000); ok(sold() == 2, "取り消した予約は出ない")
     off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); P.p.wait(30); P.boot(); a.wait_for_function("()=>{const b=document.querySelector('#got button');if(b&&!document.querySelector('#got').hidden&&b.textContent==='やめる'){b.click();return true}}", polling=50); done(a); a.wait_for_timeout(4000); ok(sold() == 2, "数えている間に「やめる」で止まる")
     off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); a.evaluate("()=>{const r=JSON.parse(localStorage.rsv);r.at-=11*60e3;localStorage.rsv=JSON.stringify(r)}"); P.p.wait(30); P.boot(); done(a); ok(sold() == 2 and a.evaluate("localStorage.rsv===undefined"), "10分たった予約は出ない")
+    # 予約が消えたあと、自販機の様子が何も変わらなくても、ボタンはまた押せる
+    a.wait_for_timeout(9000); a.evaluate("()=>{localStorage.rsv=JSON.stringify({i:0,p:'x',price:0,uid:'x',at:Date.now()-11*60e3,rid:'old',sent:false})}"); a.reload(); a.wait_for_selector("#hold"); a.wait_for_function("()=>localStorage.rsv===undefined", timeout=20000); a.wait_for_timeout(1500)
+    ok(a.evaluate("!document.querySelector('#hold').disabled"), "予約が消えたら、ボタンがすぐ押せるようになる")
     a2 = ctx.new_page(); a2.goto("http://127.0.0.1:%d/" % PORT); a2.wait_for_selector("#hold"); a.bring_to_front()
     off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); P.p.wait(30); P.boot(); done(a); done(a2); a2.close(); ok(sold() == 3 and stock() == 3, "同じ人が画面を2枚開いていても、出るのは1本だけ")
     a.wait_for_function("document.querySelector('#got').hidden&&document.querySelector('#hold span').textContent.includes('長押しで')", timeout=40000); run._until(lambda: call("GET", "/api/state")["busy"] == ""); a.wait_for_timeout(5000); hold(a); has(a, "をどうぞ"); ok(sold() == 4, "そのあとの普通の購入も動く")
@@ -58,7 +63,7 @@ with sync_playwright() as pw:
         a.click('.app[data-a="%s"]' % i); a.wait_for_timeout(1500); words += a.inner_text("#page"); a.screenshot(path=SHOT / ("a_%s.png" % i), full_page=True); a.click("#back"); a.wait_for_selector(".app")
     a.click('.app[data-a="users"]'); a.wait_for_selector("[data-id]"); a.click("[data-id]"); a.wait_for_timeout(500); words += a.inner_text("#dlg")
     old = [w for w in ("ポイント", "残高", "買", "売上", "返金", "有料", "値段", "無料") if w in words]; ok(not old and len(ids) >= 12, "管理のページが全部開き、お金の言葉が残っていない %s" % old); ok(not a.errs if hasattr(a, "errs") else True, "管理のページもエラーなし")
-    a.click("#dlg [data-x]"); a.click("#back"); a.wait_for_selector("#ed"); a.click("#ed"); q = a.locator("#home .app"); f, t = q.nth(0).bounding_box(), q.nth(4).bounding_box(); a.wait_for_timeout(600)
+    a.click("#dlg [data-x]"); a.click("#back"); a.wait_for_selector("#ed"); a.wait_for_timeout(1500); a.click("#ed"); a.wait_for_timeout(600); a.evaluate("scrollTo(0,0)"); q = a.locator("#home .app"); f, t = q.nth(0).bounding_box(), q.nth(4).bounding_box()
     a.mouse.move(f["x"] + 30, f["y"] + 30); a.mouse.down(); a.mouse.move(t["x"] + 40, t["y"] + 40, steps=8); a.mouse.up(); a.click("#ed"); a.reload(); a.wait_for_selector("#hold"); a.click('nav button[data-v="admin"]'); a.wait_for_selector("#home")
     ok(a.evaluate("[...document.querySelectorAll('#home .app')].findIndex(b=>b.dataset.a==='%s')" % ids[0]) == 4, "ホームのアイコンを並べ替え、読み直しても残る")
     for k in ("spring", "summer", "autumn", "halloween", "winter", "xmas", "newyear"):

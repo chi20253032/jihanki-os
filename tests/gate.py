@@ -38,6 +38,9 @@ with sync_playwright() as pw:
     # 出てこない
     put(5); a.wait_for_timeout(5000); hold(a); has(a, "をどうぞ"); a.screenshot(path=SHOT / "got.png"); k = P.text().count("SERVO 2 "); a.click("#gs"); has(a, "出てきませんか"); a.click("#yes"); has(a, "揺らしました"); ok(stock() == 4 and P.text().count("SERVO 2 ") > k + 8 and not a.errs, "「出てこない」を押すと、小さく揺れて、在庫は減らない")
     a.wait_for_timeout(1500); has(a, "出てこない"); a.screenshot(path=SHOT / "stuck.png"); a.click('nav button[data-v="admin"]'); a.wait_for_selector("#home"); a.click('.app[data-a="build"]'); has(a, "慣らしテスト"); a.wait_for_timeout(1200); a.screenshot(path=SHOT / "build.png", full_page=True); a.click("#back"); a.wait_for_selector("#home")
+    a.click('.app[data-a="make"]'); has(a, "まで終わりました"); a.click('[data-k="g1"]'); has(a, "1まで終わりました"); a.wait_for_timeout(900); a.screenshot(path=SHOT / "make0.png", full_page=True)
+    for i in (1, 2, 3): a.click('[data-p="%d"]' % i); a.wait_for_timeout(900); a.screenshot(path=SHOT / ("make%d.png" % i), full_page=True)
+    a.click("#back"); a.wait_for_selector("#home"); a.click('.app[data-a="check"]'); has(a, "報告をコピーする", 60000); a.click("#rp"); has(a, "コピーしました", 60000); t = a.input_value("#rt"); ok("サーボ1" in t and "おや" not in t and a.evaluate("getSelection()+''") is not None and not a.errs, "手順にチェックが付き、報告を1回でコピーできる"); a.screenshot(path=SHOT / "report.png"); a.click("#dlg [data-x]"); a.click("#back"); a.wait_for_selector("#home")
     # 友達のログイン専用画面
     def phone(ip):
         c = b.new_context(viewport={"width": 390, "height": 844}, extra_http_headers={"X-Test-Ip": ip}); g = c.new_page(); g.errs = []; g.on("pageerror", lambda e: g.errs.append(str(e))); return g

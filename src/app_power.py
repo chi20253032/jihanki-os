@@ -40,7 +40,6 @@ class Main:
         self.asleep = True
         self.a.nap = True
         self.light = self.a.guest.up    # 友達Wi-Fiを出している間は、電波もCPUも落とさない
-        self.a.hw.led.off()
         if not self.light:
             if self.drops < 2:
                 self._pm("PM_POWERSAVE")
@@ -54,8 +53,6 @@ class Main:
         if not self.light:
             self._clock(self.full)
             self._pm("PM_PERFORMANCE")
-        if self.a.wlan.isconnected():
-            self.a.hw.led.on()
 
     def stop(self):
         self.wake()

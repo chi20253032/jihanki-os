@@ -23,8 +23,12 @@ class Timer:
 class Pin:
     OUT=1; IN=0; PULL_UP=2
     def __init__(s,n,*a): s.n=n
-    def on(s): pass
-    def off(s): pass
+    def on(s): s.w(1)
+    def off(s): s.w(0)
+    def w(s,v):
+        try: os.stat("LEDLOG")
+        except OSError: return
+        if s.n == "LED": print("LED", v)
     def value(s):
         try: os.stat("BLOCK"); return 0
         except OSError: pass
@@ -390,6 +394,10 @@ def scenario(p, d, rel):
     ok(call("POST", "/api/admin/servo_move", {"n": 1, "angle": 10}, A)["_s"] == 400, "当たる角度には動かさない"); _until(lambda: call("GET", "/api/state")["busy"] == ""); m = re.findall(r"SERVO (\d+) (\d+)", p.text()[k:]); ok(("3", "1450000") in m and not any(a != "3" and b != "0" for a, b in m) and m[-1][1] == "0", "1個だけ動いて、力が抜ける")
     (d / "DROP").touch(); ok(call("GET", "/api/admin/sensor", sid=A)["r"] == "seen", "センサーの反応を見る"); (d / "DROP").unlink(); (d / "BLOCK").touch(); ok(call("GET", "/api/admin/sensor", sid=A)["r"] == "blocked", "ふさがったままのセンサーに気づく")
     call("POST", "/api/admin/settings", {"sensor": True}, A); r = call("POST", "/api/buy", {**Q, "rid": "bl"}, U); ok(r["_s"] == 409 and "残って" in r["error"], "取り出し口がふさがっていたら出さない"); (d / "BLOCK").unlink(); call("POST", "/api/admin/settings", {"sensor": False}, A)
+    # 本体づくりと報告
+    mk = lambda k, on: call("POST", "/api/admin/make", {"k": k, "on": on}, A)["_s"]; ok([mk("s1", True), mk("s1", True), mk("s2", True), mk("s1", False), mk("", True), mk("x" * 13, True)] == [200] * 4 + [400] * 2 and call("GET", "/api/admin", sid=A)["x"]["make"] == ["s2"] and call("POST", "/api/admin/make", {"k": "a", "on": True}, U)["_s"] == 403, "本体づくりの進み具合を覚える")
+    cf9 = json.loads((d / "data/config.json").read_text()); t = call("GET", "/api/admin/report", sid=A)["text"]; ok("サーボ1: 真ん中90" in t and "慣らし" in t and "電波" in t and not any(w and w in t for w in (cf9.get("wifi_ssid"), cf9.get("wifi_pass"), cf9.get("update_key"), "おや", "こ2")) and call("GET", "/api/admin/report", sid=U)["_s"] == 403, "報告に、調子は入り、名前とWi-Fiの情報は入らない")
+    (d / "LEDLOG").touch(); k = len(p.text()); time.sleep(2); ok(p.text()[k:].count("LED") <= 1, "普段はランプが点いたまま")
     # 詰まり対策
     call("POST", "/api/admin/lane", {"i": 1, "stock": 9, "on": True}, A); ok(call("POST", "/api/stuck", {}, A)["_s"] == 409, "出していない人は揺らせない"); call("POST", "/api/buy", {**Q, "rid": "jm"}, U); ok(call("GET", "/api/state", sid=U)["stuck"] == {"i": 1, "n": 0} and call("GET", "/api/state", sid=A)["stuck"] is None, "出した人にだけ「出てこない」が出る")
     k = len(p.text()); s0 = call("GET", "/api/state")["lanes"][1]["stock"]; r = call("POST", "/api/stuck", {}, U); m = [int(b) for a, b in re.findall(r"SERVO (\d+) (\d+)", p.text()[k:]) if a == "2" and b != "0"]; ok(r["left"] == 2 and len(m) == 9 and max(abs(x - 1450000) for x in m) < 110000 and call("GET", "/api/state")["lanes"][1]["stock"] == s0, "止め具が開かない小さい角度だけで揺らし、在庫は減らない")
@@ -399,7 +407,7 @@ def scenario(p, d, rel):
     ok(call("POST", "/api/admin/settings", {"shake": 40}, A)["_s"] == 400 and call("POST", "/api/admin/shake", {"i": 1}, U)["_s"] == 403, "開いてしまう角度では揺らせない")
     # 省電力
     cf0 = json.loads((d / "data/config.json").read_text()); (d / "data/config.json").write_text(json.dumps({**cf0, "power_up": 0, "power_test": 3})); p.kill(); p.boot(); (d / "data/config.json").write_text(json.dumps(cf0)); n0 = len(p.text())
-    _until(lambda: call("GET", "/api/state")["nap"]); ok("FREQ 75000000" in p.text()[n0:] and "PM 2" in p.text()[n0:], "使われないと、おやすみに入る（画面が開いたままでも）")
+    _until(lambda: call("GET", "/api/state")["nap"]); ok("FREQ 75000000" in p.text()[n0:] and "PM 2" in p.text()[n0:], "使われないと、おやすみに入る（画面が開いたままでも）"); k = len(p.text()); time.sleep(9); q = re.findall(r"LED (\d)", p.text()[k:]); ok(2 <= q.count("1") <= 3 and q.count("0") >= 2, "おやすみ中は、4秒に1回だけひかる"); n1 = len(p.text()); call("GET", "/api/admin", sid=A); time.sleep(1.2); ok(re.findall(r"LED (\d)", p.text()[n1:])[-1:] == ["1"], "起きたら、すぐ点く"); (d / "LEDLOG").unlink(); _until(lambda: call("GET", "/api/state")["nap"])
     n1 = len(p.text()); r = call("POST", "/api/buy", {**Q, "rid": "nap"}, U); tx = p.text()[n1:]; ok(r.get("ok") and 0 <= tx.index("FREQ 150000000") < tx.index("SERVO 2 1048888" if False else "SERVO 2 18") and not call("GET", "/api/state")["nap"], "注文が来たら、普段の速さに戻してから動かす")
     # セーフモード
     p.kill(); p.boot()
