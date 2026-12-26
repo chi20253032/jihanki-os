@@ -27,7 +27,7 @@ with sync_playwright() as pw:
         g.evaluate("""async([n,p])=>{const s=await(await fetch('/api/state')).json();const r=await fetch('/api/login',{method:'POST',headers:{'X-Jihanki':s.token},body:JSON.stringify({name:n,pw:p})});if(!r.ok)throw new Error(await r.text())}""", [name, pass_])
         g.reload(); g.wait_for_selector("#hold"); g.wait_for_function("document.querySelector('#hold span').textContent.includes('長押し')"); return g
     def hold(g):
-        x = g.locator("#hold").bounding_box(); g.mouse.move(x["x"] + 60, x["y"] + 30); g.mouse.down(); g.wait_for_timeout(1500); g.mouse.up()
+        x = g.locator("#hold").bounding_box(); g.mouse.move(x["x"] + 60, x["y"] + 30); g.mouse.down(); g.wait_for_timeout(900); g.wait_for_function("()=>!document.querySelector('#hold.press')", timeout=20000); g.mouse.up()       # 描画の遅い試験機でも、長押しが終わるまで待つ
     def done(g, ms=60000): g.wait_for_function("()=>localStorage.rsv===undefined&&document.querySelector('#away').hidden", timeout=ms); g.wait_for_timeout(1500)
     has = lambda g, s, ms=30000: g.wait_for_function("s=>document.body.innerText.includes(s)", arg=s, timeout=ms)
     a, c = user("おや", "secret1"), user("こども", "secret2")
@@ -37,12 +37,28 @@ with sync_playwright() as pw:
     ok(sold() == 1 and stock() == 0, "最後の1本を2人が予約しても、出るのは1本だけ")
     ok(all(g.evaluate("localStorage.rsv===undefined") for g in (a, c)), "どちらの予約も片づく")
     put(5); a.wait_for_timeout(9000)
-    P.kill(); has(a, "つなぎ直しています"); a.screenshot(path=SHOT / "lost.png"); hold(a); has(a, "予約:"); ctx = a.context; a.close(); P.boot(); a = ctx.new_page(); a.goto("http://127.0.0.1:%d/" % PORT); has(a, "が出ます"); done(a); ok(sold() == 2 and stock() == 4, "急に止まっても、画面を開き直しても、1本だけ出る")
+    P.kill(); has(a, "つなぎ直しています"); a.screenshot(path=SHOT / "lost.png"); hold(a); has(a, "予約:"); ctx = a.context; a.close(); P.boot(); a = ctx.new_page(); a.errs = []; a.on("pageerror", lambda e: a.errs.append(str(e))); a.goto("http://127.0.0.1:%d/" % PORT); has(a, "が出ます"); done(a); ok(sold() == 2 and stock() == 4, "急に止まっても、画面を開き直しても、1本だけ出る")
     off(); has(a, "もうすぐ"); a.wait_for_timeout(300); hold(a); has(a, "予約:"); a.click("#rx"); P.p.wait(30); P.boot(); a.wait_for_timeout(9000); ok(sold() == 2, "取り消した予約は出ない")
     off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); P.p.wait(30); P.boot(); a.wait_for_function("()=>{const b=document.querySelector('#got button');if(b&&!document.querySelector('#got').hidden&&b.textContent==='やめる'){b.click();return true}}", polling=50); done(a); a.wait_for_timeout(4000); ok(sold() == 2, "数えている間に「やめる」で止まる")
     off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); a.evaluate("()=>{const r=JSON.parse(localStorage.rsv);r.at-=11*60e3;localStorage.rsv=JSON.stringify(r)}"); P.p.wait(30); P.boot(); done(a); ok(sold() == 2 and a.evaluate("localStorage.rsv===undefined"), "10分たった予約は出ない")
     a2 = ctx.new_page(); a2.goto("http://127.0.0.1:%d/" % PORT); a2.wait_for_selector("#hold"); a.bring_to_front()
     off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); P.p.wait(30); P.boot(); done(a); done(a2); a2.close(); ok(sold() == 3 and stock() == 3, "同じ人が画面を2枚開いていても、出るのは1本だけ")
-    a.wait_for_function("document.querySelector('#got').hidden&&document.querySelector('#hold span').textContent.includes('長押しで')", timeout=40000); hold(a); has(a, "をどうぞ"); ok(sold() == 4, "そのあとの普通の購入も動く")
+    a.wait_for_function("document.querySelector('#got').hidden&&document.querySelector('#hold span').textContent.includes('長押しで')", timeout=40000); run._until(lambda: call("GET", "/api/state")["busy"] == ""); a.wait_for_timeout(5000); hold(a); has(a, "をどうぞ"); ok(sold() == 4, "そのあとの普通の購入も動く")
     ok(not a.errs if hasattr(a, "errs") else True, "画面のエラーなし"); ok(not c.errs, "もう1人の画面もエラーなし")
+    # 管理のページを全部開いて、エラーと旧い言葉がないかを見る
+    call("POST", "/api/admin/guest", {"guest_on": True}, A)
+    a.wait_for_function("document.querySelector('#got').hidden"); a.wait_for_timeout(800); a.click('nav button[data-v="me"]'); has(a, "もらったもの"); a.wait_for_timeout(1500); a.screenshot(path=SHOT / "me.png"); words = a.inner_text("#page")
+    a.click('nav button[data-v="admin"]'); a.wait_for_selector(".app"); a.screenshot(path=SHOT / "admin.png"); ids = a.evaluate("[...document.querySelectorAll('.app')].map(b=>b.dataset.a)")
+    for i in ids:
+        a.click('.app[data-a="%s"]' % i); a.wait_for_timeout(1500); words += a.inner_text("#page"); a.screenshot(path=SHOT / ("a_%s.png" % i), full_page=True); a.click("#back"); a.wait_for_selector(".app")
+    a.click('.app[data-a="users"]'); a.wait_for_selector("[data-id]"); a.click("[data-id]"); a.wait_for_timeout(500); words += a.inner_text("#dlg")
+    old = [w for w in ("ポイント", "残高", "買", "売上", "返金", "有料", "値段", "無料") if w in words]; ok(not old and len(ids) >= 12, "管理のページが全部開き、お金の言葉が残っていない %s" % old); ok(not a.errs if hasattr(a, "errs") else True, "管理のページもエラーなし")
+    a.click("#dlg [data-x]"); a.click("#back"); a.wait_for_selector("#ed"); a.click("#ed"); q = a.locator("#home .app"); f, t = q.nth(0).bounding_box(), q.nth(4).bounding_box(); a.wait_for_timeout(600)
+    a.mouse.move(f["x"] + 30, f["y"] + 30); a.mouse.down(); a.mouse.move(t["x"] + 40, t["y"] + 40, steps=8); a.mouse.up(); a.click("#ed"); a.reload(); a.wait_for_selector("#hold"); a.click('nav button[data-v="admin"]'); a.wait_for_selector("#home")
+    ok(a.evaluate("[...document.querySelectorAll('#home .app')].findIndex(b=>b.dataset.a==='%s')" % ids[0]) == 4, "ホームのアイコンを並べ替え、読み直しても残る")
+    for k in ("spring", "summer", "autumn", "halloween", "winter", "xmas", "newyear"):
+        call("POST", "/api/admin/settings", {"theme": k}, A)
+        if k in ("spring", "winter"): a.click('nav button[data-v="shop"]'); a.wait_for_timeout(15000); a.screenshot(path=SHOT / ("t_%s.png" % k))
+    n = b.new_context(viewport={"width": 390, "height": 844}).new_page(); n.errs = []; n.on("pageerror", lambda e: n.errs.append(str(e))); n.add_init_script("document.addEventListener('DOMContentLoaded',()=>new MutationObserver(()=>window.bootSeen=(window.bootSeen||0)+1).observe(document.querySelector('#boot'),{attributes:true,attributeFilter:['hidden']}))"); n.goto("http://127.0.0.1:%d/" % PORT)
+    n.wait_for_function("()=>window.bootSeen>=2&&document.querySelector('#boot').hidden", timeout=60000); ok(not n.errs and not a.errs, "起動の演出が出て、ひとりでに消える")
 P.kill(); print("\n画面: 全部OK（%d項目）" % run.n)

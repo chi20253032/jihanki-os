@@ -66,6 +66,7 @@ class Server:
         self.catch = catch          # どのURLでも同じ画面を返す（設定モード用）
         self.count = 0
         self.guard = None
+        self.on_page = None         # 画面を開いた人がいたら呼ぶ
         self.token = "1"            # 画面の版。古い画面からの操作を断る
         self.big = None             # 大きい内容（復元）を受け取ってよいか決める関数
         self.test = False           # テスト用：ヘッダーで友達Wi-Fiのふりをする
@@ -173,6 +174,8 @@ class Server:
         if req.method != "GET" or not (self.catch or req.path in ("/", "/index.html")):
             w.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             return await w.drain()
+        if self.on_page:
+            self.on_page()
         path = self.root + "/www/" + self.file + ".html.gz"
         w.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Encoding: gzip\r\nCache-Control: no-cache\r\nX-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % os.stat(path)[6]).encode())
         buf = bytearray(1460)

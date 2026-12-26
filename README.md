@@ -9,6 +9,9 @@ Raspberry Pi Pico 2 W / WH で動く、ペットボトル自販機のOS。
 
 `main` に置くとGitHub Actionsが試験し、署名して `release` ブランチに公開します。鍵は `UPDATE_KEY` に登録します。
 
+## アプリを足す
+機能は1つずつ `src/app_○○.py` に分けてあります。`class Main` に `title`、`about`、`routes()` を書き、`src/apps.py` の `LIST` に名前を足すと、管理画面の「アプリ」でオンとオフができます。1つがエラーで止まっても、商品を出す部分とほかのアプリは動き続けます。3回続けて異常停止すると、アプリを全部休ませたセーフモードで起動します。
+
 ## 土台（MicroPython本体）もWi-Fiで更新する
 - `tools/make_last_usb.py` … 最後の1回だけUSBで入れるファイルを作る。データは自動で引っ越す
 - `src/base.py` と `firmware/base/` … 土台を2つ持ち、使っていない側に書いてお試し起動し、だめなら自動で戻る

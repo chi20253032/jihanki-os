@@ -76,6 +76,7 @@ def last_boot(fault):
 class Kernel:
     def __init__(self):
         self.tasks = {}
+        self.jobs = {}
         self.events = []
         self.started = time.ticks_ms()
         self.uptime = 0
@@ -93,7 +94,13 @@ class Kernel:
 
     def spawn(self, name, fn):
         self.tasks[name] = {"state": "動作中", "restarts": 0}
-        asyncio.create_task(self._supervise(name, fn))
+        self.jobs[name] = asyncio.create_task(self._supervise(name, fn))
+
+    def stop(self, name):
+        j = self.jobs.pop(name, None)
+        if j:
+            j.cancel()
+        self.tasks.pop(name, None)
 
     async def _supervise(self, name, fn):
         t = self.tasks[name]
@@ -101,6 +108,7 @@ class Kernel:
             try:
                 await fn()
                 t["state"] = "完了"
+                self.jobs.pop(name, None)
                 return
             except Exception as e:
                 sys.print_exception(e)

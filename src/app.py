@@ -1,4 +1,4 @@
-# 自販機OS 本体：API、販売、管理
+# 自販機OS 本体：API、商品を出す処理、管理
 import asyncio
 import gc
 import json
@@ -10,6 +10,7 @@ import network
 import crypt
 import portal
 import setup_ap
+from apps import Apps
 import updater
 import base
 from base import Base
@@ -65,6 +66,12 @@ class App:
         self.jobs = 0
         self.busy = ""
         self.going = None               # もうすぐ再起動するとき {"why": 理由, "s": 戻るまでの目安(秒)}
+        self.refill = None              # 補充中
+        self.idle_s = 0                 # だれも使っていない秒数
+        self.nap = False                # おやすみ中
+        self.wake = lambda: None
+        self.safe = False               # セーフモード（販売だけで動く）
+        self.apps = None
         self.boot_id = "%x" % int.from_bytes(os.urandom(4), "little")
         self.port = self.cfg.get("port", 80)
         self.wlan = network.WLAN(network.STA_IF)
@@ -82,6 +89,7 @@ class App:
         self.web.guard = self.guard
         self.token = "%s-%s" % (self.ver["version"], self.ver["build"])
         self.web.token = self.token
+        self.web.on_page = self.used
         self.web.big = self.big_ok
         self.sudo = {}                  # 管理者パスワードを確認済みの端末 → 期限
         self.notices = []
@@ -122,6 +130,12 @@ class App:
             "POST /api/admin/wifi": (self.wifi_again, 2),
             "POST /api/admin/reboot": (self.reboot, 2),
         }
+
+    def used(self):
+        """だれかが使った。おやすみ中なら、先に起きる"""
+        self.idle_s = 0
+        if self.nap:
+            self.wake()
 
     # ===== 認証 =====
     def who(self, req):
@@ -186,6 +200,9 @@ class App:
     async def backup(self, req, uid):
         if not self.has_sudo(req):
             raise ApiError("sudo", 428)
+        return self.snapshot()
+
+    def snapshot(self):
         d = dict(self.d)
         d["sess"] = {}
         d["pending"] = None
@@ -193,7 +210,10 @@ class App:
 
     async def restore(self, req, uid):
         self.idle()
-        b = req.body
+        self.put_back(req.body)
+        return {"ok": True}
+
+    def put_back(self, b):
         d = b.get("data")
         try:
             ok = b["jihanki_backup"] == 1 and d["schema"] == 1 and len(d["lanes"]) == 6 and len(d["servos"]) == 3
@@ -212,16 +232,19 @@ class App:
             raise ApiError("控えのファイルではないか、壊れています")
         for k in ("products", "lanes", "servos", "users", "next_id", "days"):
             self.d[k] = d[k]
+        for k in ("lane_days", "seed"):
+            if k in d:
+                self.d[k] = d[k]
         arms(self.d)
         for k in self.d["settings"]:
             if k in d["settings"]:
                 self.d["settings"][k] = d["settings"][k]
+        self.d["settings"]["free"] = True
         self.d["sess"].clear()
         self.d["pending"] = None
         self.sudo.clear()
         self.st.save()
         self.k.log("warn", "控えから復元しました")
-        return {"ok": True}
 
     async def wifi_spare(self, req, uid):
         ssid = str(req.body["ssid"]).strip()
@@ -263,10 +286,15 @@ class App:
         for i, lane in enumerate(self.d["lanes"]):
             if lane["p"] and not lane["on"]:
                 out.append("%d列目が止まっています" % (i + 1))
-        return out
+        if self.safe:
+            out.insert(0, "続けて止まったので、セーフモードで動いています。出すことだけできます。「本体」から再起動すると、普段の動きに戻ります")
+        return out + self.apps.alerts()
 
     async def dispatch(self, req):
-        route = self.routes.get(req.method + " " + req.path)
+        if req.method == "POST" or req.path != "/api/state":
+            self.used()
+        key = req.method + " " + req.path
+        route = self.routes.get(key) or self.apps and self.apps.routes.get(key)
         if not route:
             raise ApiError("見つかりません", 404)
         fn, level = route
@@ -510,12 +538,12 @@ class App:
         out = []
         for i, lane in enumerate(self.d["lanes"]):
             p = self.d["products"].get(lane["p"])
-            if p and self.d["settings"]["free"]:
+            if p:
                 p = dict(p)
                 p["price"] = 0
             out.append({"i": i, "p": p, "stock": lane["stock"], "on": lane["on"],
                         "ok": self.sellable(i) and not (isg and not lane.get("guest", True))})
-        return {"name": self.d["settings"]["name"], "busy": self.busy, "going": self.going, "boot": self.boot_id, "lanes": out, "me": self.me(uid),
+        return {"name": self.d["settings"]["name"], "nap": self.nap, "theme": self.d["settings"]["theme"], "busy": self.busy or ("refill" if self.refill else ""), "going": self.going, "boot": self.boot_id, "lanes": out, "me": self.me(uid),
                 "version": self.ver["version"], "token": self.token, "reg": self.d["settings"]["reg_open"],
                 "guest": req.guest, "limit": self.d["settings"]["guest_limit"],
                 "first": not any(u["admin"] for u in self.d["users"].values())}
@@ -543,6 +571,8 @@ class App:
             return self.results[key]
         if self.going:
             raise ApiError("もうすぐ再起動します。予約しておくと、戻ってから出ます", 503)
+        if self.refill:
+            raise ApiError("今、補充しています。少し待ってください", 409)
         if self.lock.locked() or key in self.results:
             raise ApiError("ほかの操作をしています。少し待ってください", 409)
         async with self.lock:
@@ -551,7 +581,7 @@ class App:
             p = self.d["products"].get(lane["p"])
             if not self.sellable(i) or not p:
                 raise ApiError("売り切れです", 409)
-            price, pname = 0 if self.d["settings"]["free"] else p["price"], p["name"]
+            price, pname = 0, p["name"]
             if req.body.get("price") != price or req.body.get("p") != pname:
                 raise ApiError("商品が変わりました。もう一度選んでください", 409)
             isg = u.get("guest")
@@ -559,14 +589,16 @@ class App:
                 if not self.d["settings"]["guest_on"]:
                     raise ApiError("友達モードは終わりました", 403)
                 if not lane.get("guest", True):
-                    raise ApiError("この商品は友達には売っていません", 403)
+                    raise ApiError("この商品は友達には出していません", 403)
                 dev = req.ip if req.guest else u["ip"]
                 if self.guest_left(uid, dev) == 0:
                     raise ApiError("今日の分は終わりです。また明日！", 409)
             if u["balance"] < price:
                 raise ApiError("ポイントが足りません", 409)
+            if self.d["settings"]["sensor"] and self.hw.blocked():
+                raise ApiError("取り出し口に何か残っています。取ってから、もう一度押してください", 409)
             if self.d["pending"]:
-                raise ApiError("前回の販売が確認待ちです。管理者に知らせてください", 409)
+                raise ApiError("前の1本が出たか確認待ちです。管理者に知らせてください", 409)
             while len(self.results) > 30:
                 self.results.pop(next(iter(self.results)))
             self.results[key] = False       # 進行中
@@ -582,7 +614,7 @@ class App:
                     u["balance"] += price
                     lane["stock"] += 1
                     self.d["pending"] = None
-                    raise ApiError("保存できなかったので、販売を止めました", 500)
+                    raise ApiError("保存できなかったので、出すのをやめました", 500)
                 sv = self.d["servos"][i // 2]
                 ok = await self.hw.push(i // 2, sv["home"], lane["angle"], sv["hold"], self.d["settings"]["sensor"])
                 self.d["pending"] = None
@@ -593,12 +625,13 @@ class App:
                         g["total"] += 1
                         g["dev"][dev] = g["dev"].get(dev, 0) + 1
                     self.count_day(1, price)
+                    self.apps.event("sold", i)
                     r = {"ok": True, "msg": pname + "が出ました", "balance": u["balance"]}
                 else:
                     u["balance"] += price
                     lane["stock"] += 1
                     lane["on"] = False
-                    r = {"ok": False, "msg": "商品が出なかったので、ポイントを返しました。この列は止めてあります", "balance": u["balance"]}
+                    r = {"ok": False, "msg": "商品が出ませんでした。この列は止めてあります", "balance": u["balance"]}
                     self.k.log("warn", "%d列目で商品が落ちませんでした" % (i + 1))
                 self.st.save()
                 self.record(uid, pname, price, i, "ok" if ok else "refund")
@@ -654,7 +687,7 @@ class App:
                     "slot": self.boot.slot, "note": self.boot.s["note"], "tasks": self.k.tasks, "clock": now()},
             "events": self.k.events[-30:], "alerts": self.alerts(), "boots": self.boots(), "notices": self.notices, "blocked": self.guard.list(), "blocks": self.guard.count,
             "wifi": {"ssid": self.cfg.get("wifi_ssid", ""), "spare": (self.cfg.get("spare") or {}).get("ssid", ""), "now": self.wifi_state}, "version": self.ver, "update": self.upd,
-            "base": {"ok": self.base.ok, "n": self.base.number, "part": "AB"[self.base.part], "trial": self.base.trial, "note": self.base.s["note"]},
+            "x": self.apps.info(), "apps": self.apps.rows, "safe": self.safe, "base": {"ok": self.base.ok, "n": self.base.number, "part": "AB"[self.base.part], "trial": self.base.trial, "note": self.base.s["note"]},
             "repo": self.cfg.get("repo", ""), "can_update": bool(self.cfg.get("update_url")),
         }
 
@@ -667,7 +700,7 @@ class App:
 
     def idle(self):
         if self.lock.locked():
-            raise ApiError("販売か更新の途中です。終わってから変えてください", 409)
+            raise ApiError("商品を出しているか、更新の途中です。終わってから変えてください", 409)
 
     async def product(self, req, uid):
         self.idle()
@@ -714,6 +747,7 @@ class App:
                 raise ApiError("この列とボトルのサイズが合いません", 409)
             if b["p"] != lane["p"]:
                 lane["stock"] = 0       # ちがう商品の在庫を引き継がない
+                lane["exp"] = None
             lane["p"] = b["p"]
         if "stock" in b:
             lane["stock"] = number(b["stock"], 0, 30, "在庫") if lane["p"] else 0
@@ -721,6 +755,13 @@ class App:
             lane["on"] = bool(b["on"])
         if "guest" in b:
             lane["guest"] = bool(b["guest"])
+        if "cap" in b:
+            lane["cap"] = number(b["cap"], 1, 30, "入る本数")
+        if "exp" in b:
+            e = b["exp"]
+            if e and not (isinstance(e, str) and len(e) == 10 and e[4] == e[7] == "-" and 2020 <= int(e[:4]) <= 2090 and 1 <= int(e[5:7]) <= 12 and 1 <= int(e[8:]) <= 31):
+                raise ApiError("日付の形がおかしいです")
+            lane["exp"] = e or None
         if "angle" in b:
             lane["angle"] = number(b["angle"], 45, 135, "角度")
         self.d["lanes"][i] = lane
@@ -770,11 +811,7 @@ class App:
             raise ApiError("そのアカウントはありません", 404)
         act = b["action"]
         admins = sum(1 for u in users.values() if u["admin"])
-        if act == "points":
-            v = users[t]["balance"] + number(b["n"], -99999, 99999, "ポイント")
-            users[t]["balance"] = number(v, 0, 999999, "残高")
-            self.k.log("info", "%sさんの残高を%+dptしました" % (users[t]["name"], b["n"]))
-        elif act == "extra":
+        if act == "extra":
             if not users[t].get("guest"):
                 raise ApiError("友達アカウントだけです")
             users[t]["extra"] = users[t].get("extra", 0) + 1
@@ -807,9 +844,22 @@ class App:
             s["name"] = text(b["name"], 16, "自販機の名前")
         if "welcome" in b:
             s["welcome"] = number(b["welcome"], 0, 9999, "はじめのポイント")
-        for k in ("reg_open", "sensor", "free"):
+        for k in ("reg_open", "sensor"):
             if k in b:
                 s[k] = bool(b[k])
+        if "theme" in b:
+            if b["theme"] not in ("auto", "off", "spring", "summer", "autumn", "winter", "halloween", "xmas", "newyear"):
+                raise ApiError("そのテーマはありません")
+            s["theme"] = b["theme"]
+        if "power_min" in b:
+            s["power_min"] = number(b["power_min"], 10, 240, "おやすみまでの時間")
+        if "app" in b:                  # アプリのオンとオフ
+            if not self.apps.row(b["app"]):
+                raise ApiError("そのアプリはありません", 404)
+            if self.safe:
+                raise ApiError("セーフモードの間は変えられません", 409)
+            self.apps.set(b["app"], bool(b["on"]))
+            s["apps_off"] = [r["id"] for r in self.apps.rows if not r["on"] and not r["error"]]
         self.st.save()
         return {"ok": True}
 
@@ -875,9 +925,9 @@ class App:
         self.idle()
         if self.boot.is_trial:
             raise ApiError("新しい版の動作確認中です。1分ほど待ってください", 409)
-        self.busy = "update"
         if self.base.trial:
             raise ApiError("新しい土台の動作確認中です。4分ほど待ってください", 409)
+        self.busy = "update"
         test = bool(req.body.get("test"))
         self.upd = {"state": "work", "progress": 0, "found": self.upd["found"]}
         self.jobs += 1
@@ -959,6 +1009,7 @@ class App:
             t = time.ticks_ms()
             ms += time.ticks_diff(t, last)
             last = t
+            self.idle_s += ms // 1000 - self.k.uptime
             self.k.uptime = ms // 1000
             await asyncio.sleep(2)
 
@@ -966,7 +1017,7 @@ class App:
         """自販機が動いていることを中継に知らせる。遅れると中継のほうが休む"""
         while True:
             portal.netrelay.beat()
-            await asyncio.sleep_ms(100)
+            await asyncio.sleep_ms(1000 if self.nap and not self.guest.up else 100)
 
     async def t_wifi(self):
         wlan = self.wlan
@@ -983,9 +1034,10 @@ class App:
                 ip = wlan.ifconfig()[0]
                 if ip != shown:
                     shown = ip
-                    self.hw.led.on()
+                    if not self.nap:
+                        self.hw.led.on()
                     self.k.log("info", "つながりました http://%s/" % ip)
-                await asyncio.sleep(3)
+                await asyncio.sleep(10 if self.nap else 3)
                 continue
             self.hw.led.off()
             shown = None
@@ -1028,7 +1080,7 @@ class App:
     async def t_memory(self):
         """メモリを見張り、足りなくなったら人がいないときに再起動する"""
         while True:
-            await asyncio.sleep(10)
+            await asyncio.sleep(30 if self.nap else 10)
             gc.collect()
             self.low_mem = self.low_mem + 1 if gc.mem_free() < 45_000 else 0
             if self.low_mem == 1:
@@ -1100,6 +1152,7 @@ class App:
         self.k.log("info", "起動確認OK（%s）" % self.ver["version"])
         await asyncio.sleep(self.cfg.get("old_wait", 600))
         self.drop_old()
+        self.safe_count(0)
         if self.d["guest"].get("bad"):          # 10分もったら、止まった回数を忘れる
             self.d["guest"]["bad"] = 0
             self.st.save()
@@ -1135,11 +1188,29 @@ class App:
             self.k.log("info", "自己確認: %r" % e)
             return False
 
+    def safe_count(self, n=None):
+        """続けて止まった回数。nを渡すと書く"""
+        if n is None:
+            try:
+                os.stat("data/safe")
+                with open("data/safe") as f:
+                    return int(f.read())
+            except (OSError, ValueError):
+                return 0
+        if n != self.safe_count():
+            with open("data/safe", "w") as f:
+                f.write(str(n))
+        return n
+
+    def safe_mode(self, bad):
+        """3回続けて止まったら、販売だけで起動する。普通に再起動すれば戻る"""
+        return self.safe_count(self.safe_count() + 1 if bad else 0) >= 3
+
     async def main(self):
         if self.st.recovered:
             self.k.log("warn", "保存データが壊れていたので、控えから戻しました")
         if self.d["pending"]:
-            self.k.log("warn", "販売の途中で電源が切れたようです。管理画面で確認してください")
+            self.k.log("warn", "商品を出す途中で電源が切れたようです。管理画面で確認してください")
         self.k.spawn("見張り", self.t_beat)
         fault = portal.netrelay.crashed() if portal.netrelay else None
         bad, why = last_boot(fault)
@@ -1148,6 +1219,8 @@ class App:
             f["fails"] -= 1         # 電源の入れ直しや自分での再起動は、失敗に数えない
             self.boot.save()
         self.k.log("error" if bad else "info", why)
+        self.safe = self.safe_mode(bad)
+        self.apps = Apps(self, self.safe)
         try:
             append(BOOTS, json.dumps({"t": now(), "m": why, "v": self.ver["version"], "bad": bad}), 4096)
         except OSError:
@@ -1167,10 +1240,12 @@ class App:
         self.base.start()
         self.k.spawn("Wi-Fi", self.t_wifi)
         self.guest.on_up = self.guest_rebind
-        self.k.spawn("友達Wi-Fi", self.guest.run)
+        if not self.safe:
+            self.k.spawn("友達Wi-Fi", self.guest.run)
         self.k.spawn("時計", self.t_clock)
         self.k.spawn("メモリ", self.t_memory)
         self.k.spawn("起動確認", self.t_health)
+        self.apps.start()
         while True:
             await asyncio.sleep(3600)
             gc.collect()

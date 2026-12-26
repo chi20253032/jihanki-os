@@ -8,7 +8,8 @@ FILE = "data/state.json"
 DEFAULT = {
     "schema": 1,
     "settings": {"name": "おうち自販機", "reg_open": True, "sensor": False, "welcome": 0,
-                 "guest_on": False, "guest_pass": "", "guest_points": 300, "guest_limit": 2, "guest_total": 10, "guest_net": True, "free": True},
+                 "guest_on": False, "guest_pass": "", "guest_points": 300, "guest_limit": 2, "guest_total": 10, "guest_net": True, "free": True,
+                 "apps_off": [], "power_min": 60, "theme": "auto"},
     "products": {
         "1": {"name": "ONICHA コーン茶", "price": 150, "size": "L", "temp": "cold", "liquid": "#d79a2b", "label": "#f2c230", "cap": "#3a2a1c"},
         "2": {"name": "お～いお茶", "price": 150, "size": "L", "temp": "cold", "liquid": "#a9b83e", "label": "#1f7a45", "cap": "#f4f6f2"},
@@ -29,6 +30,8 @@ DEFAULT = {
     "sess": {},
     "next_id": 100,
     "days": {},
+    "lane_days": {},        # 列ごとの、日ごとの本数（売り切れ予想に使う）
+    "seed": 0,              # あとから足した商品を、もう入れたか
     "guest": {"day": "", "total": 0, "dev": {}},
     "pending": None,
 }
@@ -39,6 +42,21 @@ def arms(d):
     for x in d["lanes"]:
         a = x["angle"]
         x["angle"] = {10: 52, 170: 128}.get(a, max(45, min(135, a)))
+
+
+def seed(d):
+    """4.0で商品を2つ足す。1回だけなので、消したらもう出てこない"""
+    if d["seed"]:
+        return
+    d["seed"] = 1
+    for i, name, liquid, label, cap in ((4, "ボス カフェオレ", "#b98a5e", "#e9d9bd", "#1d3f86"), (5, "LEMONMADE", "#f4e58a", "#ffd91f", "#f4f6f2")):
+        if name in [p["name"] for p in d["products"].values()]:
+            continue
+        k = str(d["next_id"])
+        d["next_id"] += 1
+        d["products"][k] = {"name": name, "price": 150, "size": "L", "temp": "cold", "liquid": liquid, "label": label, "cap": cap}
+        if d["lanes"][i]["p"] is None and d["servos"][2]["size"] == "L":
+            d["lanes"][i]["p"] = k
 
 
 class Store:
@@ -58,10 +76,12 @@ class Store:
                 self.d[k] = json.loads(json.dumps(DEFAULT[k]))
         for k in DEFAULT["settings"]:
             self.d["settings"].setdefault(k, DEFAULT["settings"][k])
+        self.d["settings"]["free"] = True                # ずっと無料。値段と残高は、前の版のために残してあるだけ
         for k, v in self.d["sessions"].items():         # 古い形のログイン情報を引っ越す
             self.d["sess"][k] = v if isinstance(v, dict) else {"u": v, "t": 0, "ip": "", "d": "前からの端末"}
         self.d["sessions"] = {}
         arms(self.d)
+        seed(self.d)
         self.saves = 0
         if self.recovered:
             os.rename(self._tmp(), FILE)        # 控えは残したまま直す

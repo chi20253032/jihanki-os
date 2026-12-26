@@ -1,0 +1,28 @@
+name: 土台を作って試す
+on:
+  push:
+    branches: [main]
+    paths: ["firmware/**", "!firmware/dist/**", "src/base.py", "tests/base.py", "tests/move.py"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  base:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: 道具
+        run: sudo apt-get update -q && sudo apt-get install -y -q micropython cmake gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+      - name: 切り替えと引っ越しのテスト
+        run: |
+          python3 tests/base.py
+          CUTS=60 python3 tests/move.py
+      - name: 土台を作る（配布はしない）
+        run: |
+          python3 tools/make_ui.py
+          sh firmware/build.sh 899
+          s=$(stat -c %s firmware/dist/base-899.bin); echo "大きさ $s"; test "$s" -lt 1040384
+      - uses: actions/upload-artifact@v4
+        with:
+          name: base-899
+          path: firmware/dist/base-899.bin
