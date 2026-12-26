@@ -3,12 +3,15 @@ import asyncio
 import machine
 import network
 
+from kernel import quiet
+
 SLOW = 75_000_000       # Wi-Fiの部品と話せる、十分に余裕のある速さ
 
 
 class Main:
     title = "省電力"
     about = "使われていない時間が続いたら、おやすみに入ります"
+    can = ("servo", "wifi", "system")
 
     def __init__(self, a):
         self.a = a
@@ -60,15 +63,18 @@ class Main:
 
     def ready(self):
         a = self.a
-        return not (a.lock.locked() or a.going or a.refill or a.boot.is_trial or a.base.trial) and a.k.uptime > a.cfg.get("power_up", 600) and a.wlan.isconnected()
+        return not (a.lock.locked() or a.going or a.refill or a.boot.is_trial or a.base.trial) and not quiet() and a.k.uptime > a.opt("power_up", 600) and a.wlan.isconnected()
 
     async def run(self):
         a = self.a
-        step = a.cfg.get("power_step", 10)
+        step = a.opt("power_step", 10)
         while True:
             await asyncio.sleep(step)
-            if a.idle_s >= a.cfg.get("power_test", a.d["settings"].get("power_min", 60) * 60) and not self.asleep and self.ready():
+            if a.idle_s >= a.opt("power_test", a.d["settings"].get("power_min", 60) * 60) and not self.asleep and self.ready():
                 self.sleep()
+            if self.asleep and quiet():         # 年越しは起きて待つ
+                self.wake()
+                a.idle_s = 0
             if self.asleep:
                 self.total += step
                 if a.guest.up and not self.light:

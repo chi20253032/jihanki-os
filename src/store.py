@@ -9,7 +9,7 @@ DEFAULT = {
     "schema": 1,
     "settings": {"name": "おうち自販機", "reg_open": True, "sensor": False, "welcome": 0,
                  "guest_on": False, "guest_pass": "", "guest_points": 300, "guest_limit": 2, "guest_total": 10, "guest_net": True, "guest_pause": False, "free": True,
-                 "apps_off": [], "power_min": 60, "theme": "auto", "shake": 10},
+                 "apps_off": [], "power_min": 60, "theme": "auto", "shake": 10, "event": True},
     "products": {
         "1": {"name": "ONICHA コーン茶", "price": 150, "size": "L", "temp": "cold", "liquid": "#d79a2b", "label": "#f2c230", "cap": "#3a2a1c"},
         "2": {"name": "お～いお茶", "price": 150, "size": "L", "temp": "cold", "liquid": "#a9b83e", "label": "#1f7a45", "cap": "#f4f6f2"},
@@ -33,6 +33,7 @@ DEFAULT = {
     "lane_days": {},        # 列ごとの、日ごとの本数（売り切れ予想に使う）
     "jams": {},             # 列ごとの、詰まった回数と慣らしテストの結果
     "made": [],             # 本体づくりで、終わったもの
+    "plans": [],            # 予定
     "asks": [],             # 入れてほしい商品のリクエスト
     "seed": 0,              # あとから足した商品を、もう入れたか
     "guest": {"day": "", "total": 0, "dev": {}},
@@ -62,15 +63,24 @@ def seed(d):
             d["lanes"][i]["p"] = k
 
 
+def sound(d):
+    """形が正しいか。壊れた控えを、まちがって使わない"""
+    try:
+        return len(d["lanes"]) == 6 and len(d["servos"]) == 3 and all(isinstance(d[k], dict) for k in ("settings", "products", "users")) and all("stock" in x and "p" in x for x in d["lanes"])
+    except (KeyError, TypeError):
+        return False
+
+
 class Store:
     def __init__(self):
         self.recovered = False
         self.d = self._read(FILE)
+        for p in (FILE + ".tmp", FILE + ".bak", FILE + ".old"):     # 入れ替える途中で電源が切れたら、.tmp がいちばん新しい
+            if self.d is None:
+                self.d = self._read(p)
+                self.recovered = self.d is not None
         if self.d is None:
-            self.d = self._read(FILE + ".bak")
-            self.recovered = self.d is not None
-        if self.d is None:
-            self.d = self._read(FILE + ".old")
+            self.d = self._daily()
             self.recovered = self.d is not None
         if self.d is None:
             self.d = json.loads(json.dumps(DEFAULT))
@@ -96,9 +106,23 @@ class Store:
             os.stat(path)
             with open(path) as f:
                 d = json.load(f)
-            return d if isinstance(d, dict) and "lanes" in d else None
+            return d if sound(d) else None
         except (OSError, ValueError):
             return None
+
+    @staticmethod
+    def _daily():
+        """最後の手段。毎日の控えの、いちばん新しいもの"""
+        try:
+            for n in sorted(os.listdir("data/bk"), reverse=True):
+                if n[0] == "2" and n.endswith(".json"):
+                    with open("data/bk/" + n) as f:
+                        d = json.load(f).get("data")
+                    if sound(d):
+                        return d
+        except (OSError, ValueError, AttributeError):
+            pass
+        return None
 
     def _tmp(self):
         with open(FILE + ".tmp", "w") as f:

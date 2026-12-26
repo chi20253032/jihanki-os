@@ -9,7 +9,7 @@ if(NOT DEFINED JIHANKI_TBYB)
     set(JIHANKI_TBYB 0)
 endif()
 add_library(usermod_basectl INTERFACE)
-target_sources(usermod_basectl INTERFACE ${CMAKE_CURRENT_LIST_DIR}/modbasectl.c)
+target_sources(usermod_basectl INTERFACE ${CMAKE_CURRENT_LIST_DIR}/modbasectl.c ${CMAKE_CURRENT_LIST_DIR}/modjcore.c)
 target_include_directories(usermod_basectl INTERFACE ${CMAKE_CURRENT_LIST_DIR} ${PICO_SDK_PATH}/src/common/boot_picoboot_headers/include)
 target_compile_definitions(usermod_basectl INTERFACE
     JIHANKI_BASE=${JIHANKI_BASE} JIHANKI_BROKEN=${JIHANKI_BROKEN}

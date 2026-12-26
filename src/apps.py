@@ -3,11 +3,46 @@
 #   title  画面に出す名前      about  1行の説明
 #   routes()  {"GET /api/admin/x": (関数, 2)}    run()  ずっと動く仕事（無ければ書かない）
 #   info()    管理画面に渡す情報                 alerts()  お知らせの文の一覧
+#   can  使ってよい部品（下の NEED の右側の名前）。書いていないものにさわると断られる
 #   sold(i)   1本出たとき                       stop()  オフにするときの片付け（要るときだけ）
 import gc
 import sys
 
-LIST = ("stock", "make", "build", "unjam", "backup", "night", "power", "check", "friends")
+from web import ApiError
+
+LIST = ("stock", "make", "build", "unjam", "life", "stats", "ai", "plan", "backup", "repair", "night", "power", "check", "friends")
+NEED = {"hw": "servo", "wlan": "wifi", "cfg": "secret", "boot": "system", "base": "system", "guard": "system", "web": "system",
+        "sudo": "system", "routes": "system", "leave": "system", "update_apply": "update", "put_back": "restore", "snapshot": "restore", "guest": "wifi"}
+NAMES = {"servo": "サーボ", "wifi": "Wi-Fi", "secret": "パスワードと鍵", "system": "起動と守り", "update": "更新", "restore": "控えと復元"}
+SECRET = ("wifi_ssid", "wifi_pass", "spare", "update_key", "setup_code")
+
+
+class Gate:
+    """アプリに渡す窓口。許可していない部品には、まちがってもさわれない"""
+
+    def __init__(self, a, name, can):
+        for k, v in (("_a", a), ("_n", name), ("_c", can)):
+            object.__setattr__(self, k, v)
+
+    def _ok(self, k):
+        n = NEED.get(k)
+        if n and n not in self._c:
+            self._a.k.log("warn", "アプリ「%s」が、許可のない「%s」を使おうとしたので断りました" % (self._n, NAMES[n]))
+            raise ApiError("アプリに許可がありません", 403)
+
+    def __getattr__(self, k):
+        self._ok(k)
+        return getattr(self._a, k)
+
+    def __setattr__(self, k, v):
+        self._ok(k)
+        setattr(self._a, k, v)
+
+    def opt(self, k, default=None):
+        """設定ファイルの値。パスワードと鍵は渡さない"""
+        if k in SECRET:
+            self._ok("cfg")
+        return self._a.cfg.get(k, default)
 
 
 class Apps:
@@ -38,7 +73,10 @@ class Apps:
 
     def _load(self, row):
         name = row["id"]
-        x = __import__("app_" + name).Main(self.a)
+        m = __import__("app_" + name).Main
+        can = getattr(m, "can", ())
+        row["can"] = [NAMES[c] for c in can]
+        x = m(Gate(self.a, name, can))
         self.routes.update(x.routes())
         self.on[name] = x
         row["on"] = True

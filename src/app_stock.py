@@ -50,7 +50,7 @@ class Main:
         while True:
             await asyncio.sleep(10)
             r = self.a.refill
-            if r is not None and time.ticks_diff(time.ticks_ms(), r) > self.a.cfg.get("refill_limit", LIMIT) * 1000:
+            if r is not None and time.ticks_diff(time.ticks_ms(), r) > self.a.opt("refill_limit", LIMIT) * 1000:
                 self.a.refill = None
                 self.a.k.log("info", "補充モードを自動で終わりました")
 

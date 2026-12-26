@@ -5,7 +5,7 @@ import os
 import time
 
 import updater
-from kernel import JST, now, today
+from kernel import JST, now, quiet, today
 
 FILE = "data/night.json"
 
@@ -17,10 +17,11 @@ class Req:
 class Main:
     title = "夜の自動更新"
     about = "3時から5時台に、使っていなければ新しい版にします"
+    can = ("update", "system", "secret")
 
     def __init__(self, a):
         self.a = a
-        self.now = a.cfg.get("night_test")
+        self.now = a.opt("night_test")
         self.s = {"day": "", "last": 0, "bad": []}
         try:
             os.stat(FILE)
@@ -42,7 +43,7 @@ class Main:
 
     def free(self):
         a = self.a
-        return not (a.lock.locked() or a.going or a.refill or a.boot.is_trial or a.base.trial or a.d["pending"]) and (self.now or a.idle_s >= 600 and a.k.uptime > 900)
+        return not quiet() and not (a.lock.locked() or a.going or a.refill or a.boot.is_trial or a.base.trial or a.d["pending"]) and (self.now or a.idle_s >= 600 and a.k.uptime > 900)
 
     async def run(self):
         while True:
@@ -53,14 +54,14 @@ class Main:
 
     async def go(self):
         a = self.a
-        url = a.cfg.get("update_url")
+        url = a.opt("update_url")
         if not url:
             return
         self.s["day"] = today()
         self.save()
         try:
             m = await updater.latest(url)
-            newer = updater.check(m, a.cfg["update_key"], a.ver["build"])
+            newer = updater.check(m, a.opt("update_key"), a.ver["build"])
         except (updater.UpdateError, OSError, asyncio.TimeoutError, EOFError) as e:
             a.k.log("info", "夜の更新: 今日は確認できませんでした（%r）" % e)
             return

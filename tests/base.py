@@ -123,7 +123,7 @@ def main():
         manifest(5, entry(2, bad=True)); ok("署名" in go(), "にせの土台を断る")
         e = entry(2); (rel / e["path"]).write_bytes(image(2)[:-1] + b"X"); manifest(5, e); ok("壊れて" in go() and c.img(1) is None, "壊れた土台は起動できない状態のまま")
         manifest(5, entry(2)); f0 = call("POST", "/api/admin/update_check", {}, A)["found"]; ok(f0["base"] == 2 and not f0["os"], "土台だけの更新を見つける")
-        H.fail = 2; go(); a = adm(); ok(a["base"]["n"] == 2 and a["base"]["part"] == "B" and "更新しました" in a["base"]["note"] and "BUY" in c.text(), "途中で2回切れても、土台2に上がって正式採用")
+        H.fail = 2; go(); run._until(lambda: (run._try(adm) or {"base": {"trial": True}})["base"].get("trial") is False, 300); a = adm(); ok(a["base"]["n"] == 2 and a["base"]["part"] == "B" and "更新しました" in a["base"]["note"] and "BUY" in c.text(), "途中で2回切れても、土台2に上がって正式採用")
         ok(call("GET", "/api/state")["lanes"][0]["stock"] == 7 and json.loads((d / "data/base.json").read_text())["state"] == "", "在庫もそのまま")
         c.kill(); c.power(); c.settle(); ok(adm()["base"]["n"] == 2, "電源を入れ直しても土台2")
         manifest(5, entry(2), entry(900, "B")); go(True); a = adm(); ok(a["base"]["n"] == 2 and "自動で戻りました" in a["base"]["note"] and "TIMEOUT" in c.text() and c.img(0) is None, "起動しない土台から自動で戻り、だめなほうを消す")

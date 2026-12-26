@@ -189,9 +189,40 @@ def exists(path):
         return False
 
 
-def install(slot, F):
+class Gz:
+    """縮めずにgzipの形にして書く（ブラウザーにそのまま渡せる）"""
+
+    def __init__(self, f):
+        self.f = f
+        self.crc = self.n = 0
+        f.write(b"\x1f\x8b\x08\0\0\0\0\0\0\xff")
+
+    def write(self, b):
+        self.crc = binascii.crc32(b, self.crc)
+        self.n += len(b)
+        self.f.write(struct.pack("<BHH", 0, len(b), 0xFFFF ^ len(b)))
+        self.f.write(b)
+
+    def close(self):
+        self.f.write(struct.pack("<BHHII", 1, 0, 0xFFFF, self.crc & 0xFFFFFFFF, self.n))
+
+
+def unpack(data, size, out):
+    """縮めたものを、少しずつ戻して書く"""
     import deflate
     import io
+    z = deflate.DeflateIO(io.BytesIO(data), deflate.ZLIB)
+    while True:
+        b = z.read(1024)
+        if not b:
+            break
+        out.write(b)
+        size -= len(b)
+    if size:
+        raise OSError("土台の中のOSが壊れています")
+
+
+def install(slot, F):
     for d in ("/data", slot, slot + "/www"):
         if not exists(d):
             os.mkdir(d)
@@ -201,16 +232,13 @@ def install(slot, F):
         with open(slot + "/" + name, "wb") as f:
             if not size:
                 f.write(data)
-                continue
-            z = deflate.DeflateIO(io.BytesIO(data), deflate.ZLIB)
-            while True:
-                b = z.read(1024)
-                if not b:
-                    break
-                f.write(b)
-                size -= len(b)
-            if size:
-                raise OSError("土台の中のOSが壊れています")
+            elif size > 0:
+                unpack(data, size, f)
+            else:                           # 画面。共通の部品をつなぐ
+                g = Gz(f)
+                for i in data:
+                    unpack(F.CHUNKS[i][0], F.CHUNKS[i][1], g)
+                g.close()
     with open(slot + "/ok", "w") as f:
         f.write(str(F.BUILD))
 

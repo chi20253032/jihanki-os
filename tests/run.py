@@ -67,7 +67,6 @@ class WLAN:
     def scan(s): return [(b'home',b'',6,-40,3,0),(b'home',b'',1,-70,3,0),(b'far',b'',1,-90,3,0)]
     def ifconfig(s): return ("192.168.1.9",)
 ''',
-"ntptime.py": "def settime(): pass\n",
 "netrelay.py": '''
 import os
 def install(a): print("INSTALL", bool(a))
@@ -168,9 +167,10 @@ def main():
         def __init__(s, *a): super().__init__(*a, directory=str(rel))
         def log_message(s, *a): pass
         def do_GET(s):
+            H.got.append(s.path)
             if H.fail: H.fail -= 1; s.connection.close(); return
             super().do_GET()
-    H.fail = 0; main.H = H
+    H.fail = 0; H.got = []; main.H = H
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
     setup_scenario(d)
     shutil.rmtree(d / "data"); (d / "data").mkdir()
@@ -415,18 +415,29 @@ def scenario(p, d, rel):
     x = call("GET", "/api/admin", sid=A); ok(x["safe"] and not any(r["on"] for r in x["apps"]) and any("セーフモード" in m for m in x["alerts"]) and call("POST", "/api/buy", {**Q, "rid": "sf"}, U).get("ok"), "3回続けて止まったら、出すだけで起動する")
     p.kill(); p.boot(); ok(not call("GET", "/api/admin", sid=A)["safe"], "普通に再起動すれば元に戻る")
     ok(all("○" not in r["about"] for r in x["apps"]), "アプリの説明がある")
+    deep(p, d, A, U, cf0)          # 控えから戻すので、ログインし直す
+    A = call("POST", "/api/login", {"name": "おや", "pw": "secret1"})["_sid"]; U = call("POST", "/api/login", {"name": "こ", "pw": "secret2"})["_sid"]
     # 更新
     time.sleep(3)
     release.release(rel, 0, KEY); ok("古い版" in call("POST", "/api/admin/update_check", {}, A)["error"], "古い版への更新を断る")
     release.release(rel, 2, KEY); m = json.loads((rel / "manifest.json").read_text())
     (rel / "manifest.json").write_text(json.dumps({**m, "version": "9.9.9"})); ok("署名" in call("POST", "/api/admin/update_check", {}, A)["error"], "にせの更新を断る")
     (rel / "manifest.json").write_text(json.dumps(m)); main.H.fail = 2; ok(call("POST", "/api/admin/update_check", {}, A).get("found", {}).get("build") == 2, "通信に2回失敗しても更新を見つける")
-    f = rel / "2/web.py"; good = f.read_bytes(); f.write_bytes(good[:-1] + b"#"); call("POST", "/api/admin/update_apply", {}, A); _until(lambda: "失敗" in call("GET", "/api/admin", sid=A)["update"]["state"])
-    ok(json.loads((d / "data/boot.json").read_text())["trial"] is None and call("GET", "/api/admin", sid=A)["version"]["build"] == 1, "壊れたファイルは入れない"); f.write_bytes(good)
+    f = rel / "2/version.json"; good = f.read_bytes(); f.write_bytes(good[:-1] + b"#"); call("POST", "/api/admin/update_apply", {}, A); _until(lambda: "失敗" in call("GET", "/api/admin", sid=A)["update"]["state"])
+    ok(json.loads((d / "data/boot.json").read_text())["trial"] is None and call("GET", "/api/admin", sid=A)["version"]["build"] == 1, "壊れたファイルは入れない"); f.write_bytes(good); main.H.got.clear()
     before = json.loads((d / "data/state.json").read_text())["users"]
     call("POST", "/api/admin/update_apply", {}, A); p.p.wait(60); p.boot(); time.sleep(4)
     b = json.loads((d / "data/boot.json").read_text()); ok(call("GET", "/api/admin", sid=A)["version"]["build"] == 2 and b["active"] == "b" and not b["trial"], "更新して新しい版で動く")
     ok(json.loads((d / "data/state.json").read_text())["users"] == before, "更新してもアカウントが残る")
+    ok({x for x in main.H.got if x.startswith("/2/")} == {"/2/version.json", "/2/relay_engine.mpy"}, "変わったファイルだけを受け取る")
+    # 自動修復
+    good = (d / "slot_b/guard.py").read_bytes(); (d / "slot_b/guard.py").write_bytes(b"broken"); r = call("POST", "/api/admin/repair", {}, A); ok(r["fixed"] == ["guard.py"] and (d / "slot_b/guard.py").read_bytes() == good, "壊れたファイルを、もう一方の版から直す")
+    (d / "slot_b/version.json").write_text('{"version": "x", "build": 2}'); r = call("POST", "/api/admin/repair", {}, A); ok(r["fixed"] == ["version.json"] and not r["bad"] and r["ok"] > 25, "もう一方に無ければ、取り直して直す")
+    fj = (d / "slot_b/files.json").read_text(); (d / "slot_b/files.json").write_text(fj.replace('"size": ', '"size": 1', 1)); call("POST", "/api/admin/repair", {}, A); ok((d / "slot_b/files.json").read_text() == fj, "一覧が書きかえられていたら、正しい一覧を取り直す")
+    # 前の版へ
+    ok(call("GET", "/api/admin", sid=A)["older"]["build"] == 1 and call("POST", "/api/admin/rollback", {}, U)["_s"] == 403, "前の版が分かり、一般の人は戻せない")
+    call("POST", "/api/admin/rollback", {}, A); p.p.wait(20); p.boot(); time.sleep(4); b = json.loads((d / "data/boot.json").read_text()); ok(call("GET", "/api/admin", sid=A)["version"]["build"] == 1 and b["active"] == "a" and 2 in json.loads((d / "data/night.json").read_text())["bad"], "前の版に戻し、夜に勝手に上げない")
+    call("POST", "/api/admin/rollback", {}, A); p.p.wait(20); p.boot(); time.sleep(4); ok(call("GET", "/api/admin", sid=A)["version"]["build"] == 2, "もう一度押すと、新しい版に戻れる")
     # 起動できない版（署名は正しい）
     src = ROOT / "src"; tmp = d / "bad"; shutil.copytree(ROOT, tmp, ignore=shutil.ignore_patterns(".git", "secret", "demo"))
     (tmp / "src/app.py").write_text("raise RuntimeError('broken')\n")
@@ -438,6 +449,91 @@ def scenario(p, d, rel):
     nj = json.loads((d / "data/night.json").read_text()); nj["day"] = ""; (d / "data/night.json").write_text(json.dumps(nj)); p.kill(); n2 = p.text().count("夜の自動更新を始めます"); p.boot(); time.sleep(6)
     ok(nj["bad"] == [3] and p.text().count("夜の自動更新を始めます") == n2 and p.p.poll() is None, "失敗した版を、夜にもう一度入れない")
     print("空きメモリ(heap 460k中):", ad["sys"]["mem_free"])
+
+
+def deep(p, d, A, U, cf0):
+    """5.0: 本体の記憶、記録、予定、AI、許可、時計"""
+    import socket, struct
+    J = lambda n: json.loads((d / "data" / n).read_text())
+    x = call("GET", "/api/admin", sid=A); ok(not x["core"] and all("can" in r for r in x["apps"]) and [r["can"] for r in x["apps"] if r["id"] == "stock"] == [[]], "アプリごとの許可が分かる")
+    p.kill(); good = (d / "slot_a/app_stock.py").read_text(); (d / "slot_a/app_stock.py").write_text(good.replace("        self.a = a\n", "        self.a = a\n        a.hw.off(0)\n", 1)); p.boot(); x = call("GET", "/api/admin", sid=A)
+    ok([r["id"] for r in x["apps"] if r["error"]] == ["stock"] and "許可のない「サーボ」" in p.text(), "許可のないアプリはサーボにさわれない"); p.kill(); (d / "slot_a/app_stock.py").write_text(good)
+    (d / "slot_a/app_stock.py").write_text(good.replace("        self.a = a\n", "        self.a = a\n        a.opt('wifi_pass')\n", 1)); p.boot(); ok([r["id"] for r in call("GET", "/api/admin", sid=A)["apps"] if r["error"]] == ["stock"], "許可のないアプリはパスワードを読めない"); p.kill(); (d / "slot_a/app_stock.py").write_text(good)
+    # 本体の記憶と提案
+    s = J("state.json"); s["lanes"][1].update(stock=30, on=True, angle=128); s["jams"] = {}; s["settings"].update(sensor=False); s["pending"] = None; (d / "data/state.json").write_text(json.dumps(s, ensure_ascii=False)); (d / "data/life.json").unlink(missing_ok=True); (d / "data/stats.json").unlink(missing_ok=True); (d / "data/config.json").write_text(json.dumps({**cf0, "plan_step": 1})); p.boot()
+    B = lambda k: call("POST", "/api/buy", {"lane": 1, "price": 0, "p": "お～いお茶", "rid": k}, U)
+    for i in range(6):
+        if not B("L%d" % i).get("ok"): raise SystemExit("NG 販売 %d" % i)
+        if i % 2 == 0: call("POST", "/api/stuck", {}, U)
+    x = call("GET", "/api/admin", sid=A)["x"]["life"]; L = x["lane"]["1"]; ok(L["n"] == 6 and L["j"] == 3 and L["h"] == "jojojo" and x["servo"][0] >= 6 + 24, "出した数、詰まり、サーボの回数を覚える")
+    ok(x["tip"] == [{"i": 1, "now": 128, "to": 131, "n": 6, "j": 3}], "詰まる列に、少し大きく開く提案を出す")
+    k = p.text().count("SERVO 2 1882777"); r = call("POST", "/api/admin/test", {"i": 1, "angle": 131}, A); ok(r["_s"] == 200 and p.text().count("SERVO 2 1882777") > k and call("GET", "/api/admin", sid=A)["lanes"][1]["angle"] == 128, "提案した角度を、保存せずに試せる")
+    ok(call("POST", "/api/admin/test", {"i": 1, "angle": 10}, A)["_s"] == 400, "危ない角度は試せない")
+    r = call("GET", "/api/admin/ai", sid=A); ok(any(q["i"] == 1 for q in r["signs"]) and any("2列目" in c["t"] for c in r["causes"]), "AIが、詰まりやすい列と原因の候補を出す")
+    time.sleep(6); ok(J("life.json")["lane"]["1"]["n"] == 6 and sum(J("stats.json")["days"][max(J("stats.json")["days"])].values()) >= 6, "記録がファイルに残る")
+    p.kill(); lf = J("life.json"); lf["servo"][0] = 3100; (d / "data/life.json").write_text(json.dumps(lf)); st = J("stats.json"); T0 = time.time() + 9 * 3600; day = lambda k: time.strftime("%Y-%m-%d", time.gmtime(T0 - k * 86400)); st["days"] = {day(k): {"2": 4} for k in range(1, 15)}; (d / "data/stats.json").write_text(json.dumps(st)); s = J("state.json"); s["lanes"][1]["stock"] = 8; (d / "data/state.json").write_text(json.dumps(s, ensure_ascii=False)); p.boot()
+    x = call("GET", "/api/admin", sid=A); ok(any("点検" in m for m in x["alerts"]), "サーボの点検の時期を知らせる"); call("POST", "/api/admin/life_done", {"n": 0}, A); ok(not any("点検" in m for m in call("GET", "/api/admin", sid=A)["alerts"]), "点検が済んだら数え直す")
+    r = [q for q in call("GET", "/api/admin/ai", sid=A)["stock"] if q["p"] == "2"][0]; ok(1 <= r["in"] <= 2 and abs(r["rate"] - 4) < .1 and r["sure"], "1日4本のペースで、8本が1〜2日後になくなると予測する")
+    r = call("GET", "/api/ai", sid=U); ok(r["pick"] and r["pick"][0]["why"] and call("GET", "/api/ai")["_s"] == 401, "おすすめを理由つきで出す")
+    ok(call("POST", "/api/admin/ai_learn", {"text": "いつもの", "k": "pick"}, A)["ex"] == [["いつもの", "pick"]] and call("POST", "/api/admin/ai_learn", {"text": "x", "k": "pick"}, U)["_s"] == 403 and call("GET", "/api/ai", sid=U)["ex"] == [["いつもの", "pick"]], "言い方を覚えさせられる"); ok(call("POST", "/api/admin/ai_learn", {"text": "いつもの", "k": None}, A)["ex"] == [], "忘れさせられる")
+    y = call("GET", "/api/year"); ok(y["rows"][-1]["n"] >= 6 and y["rows"][-1]["top"][0][1], "今年のまとめ"); ok(len(call("GET", "/api/admin/stats", sid=A)["days"]) >= 14, "グラフの記録")
+    # 予定
+    at = lambda s: time.strftime("%H:%M", time.gmtime(time.time() + 9 * 3600 + s)); G = lambda **b: call("POST", "/api/admin/plan", b, A)
+    ok(all(q["_s"] == 400 for q in (G(at="25:00", do="off", v=1), G(at="1:00", do="off", v=1), G(at="10:00", do="x"), G(at="10:00", do="off", v=9), G(at="10:00", do="off", v=True), G(at="10:00", do="say", v=""), G(at="10:00", do="theme", v="x"), G(at="10:00", do="off", v=1, week=[9]), G(at="10:00", do="off", v=1, day="2026-13-01"))), "おかしい予定を断る")
+    if int(time.time()) % 60 > 50: time.sleep(12)
+    i1 = G(at=at(60), do="off", v=1)["id"]; i2 = G(at=at(60), do="say", v="おそうじの日", day=time.strftime("%Y-%m-%d", time.gmtime(time.time() + 9 * 3600 + 60)))["id"]; i3 = G(at=at(60), do="theme", v="yearend", week=[(int((time.time() + 9 * 3600 + 60) // 86400) + 3 + 1) % 7])["id"]
+    _until(lambda: not call("GET", "/api/state")["lanes"][1]["on"], 700); time.sleep(1); x = call("GET", "/api/admin", sid=A); ok(any(q["m"] == "おそうじの日" for q in x["notices"]), "予定の時刻に、列を止めてお知らせを出す")
+    pl = {q["id"]: q for q in x["x"]["plan"]}; ok(pl[i1]["on"] and not pl[i2]["on"] and x["settings"]["theme"] != "yearend", "毎週の予定は残り、1回だけの予定は終わる。ちがう曜日は動かない")
+    for i in (i1, i2, i3): call("POST", "/api/admin/plan_del", {"id": i}, A)
+    ok(call("GET", "/api/admin", sid=A)["x"]["plan"] == [], "予定を消す")
+    # 時計と年越し
+    srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); srv.bind(("127.0.0.1", 0)); off = 0.35
+    def ntp():
+        while True:
+            q, a = srv.recvfrom(100); t = time.time() + 2208988800 + off; srv.sendto(b"\x1c\x02" + b"\0" * 38 + struct.pack("!II", int(t), int(t % 1 * 2**32)), a)
+    threading.Thread(target=ntp, daemon=True).start(); ny = lambda left: int(__import__("calendar").timegm((2027, 1, 1, 0, 0, 0)) - 9 * 3600 - left - time.time())
+    p.kill(); (d / "data/config.json").write_text(json.dumps({**cf0, "ntp_host": "127.0.0.1", "ntp_port": srv.getsockname()[1], "power_up": 0, "power_test": 1})); p.boot(); _until(lambda: call("GET", "/api/time")["fine"]); t = [call("GET", "/api/time")["ms"] / 1000 - time.time() for _ in range(5)]; ok(all(abs(v - off) < .08 for v in t), "時計がミリ秒まで合う")
+    (d / "LEDLOG").touch(); p.kill(); (d / "data/config.json").write_text(json.dumps({**cf0, "ntp_host": "127.0.0.1", "ntp_port": srv.getsockname()[1], "power_up": 0, "power_test": 1, "shift": ny(16)})); p.boot(); time.sleep(5); ok(not call("GET", "/api/state")["nap"], "年越しの前は、おやすみに入らない")
+    _until(lambda: 0 < call("GET", "/api/time")["ms"] - 1798729200000 + 9500 < 9000, 150); k = len(p.text()); time.sleep(5.2); n5 = p.text()[k:].count("LED 1"); ok(4 <= n5 <= 7, "10秒前から、ランプが1秒ごとにひかる（5秒で%d回）" % n5)
+    _until(lambda: call("GET", "/api/time")["ms"] > 1798729200500, 100); k = len(p.text()); time.sleep(2); ok(p.text()[k:].count("LED 1") >= 8, "0時からランプがお祝いの点滅をする"); (d / "LEDLOG").unlink()
+    G(at="00:05", do="reboot"); p.kill(); (d / "data/config.json").write_text(json.dumps({**cf0, "plan_step": 1, "shift": ny(-297)})); p.boot(); time.sleep(6); ok("年越しか更新の確認中" in p.text() and p.p.poll() is None, "年越しの間は、予定の再起動をしない")
+    # 停電に強い保存
+    p.kill(); s = J("state.json"); s["plans"] = []; s["settings"]["name"] = "あたらしい"; (d / "data/state.json.tmp").write_text(json.dumps(s, ensure_ascii=False)); (d / "data/state.json").unlink(); (d / "data/config.json").write_text(json.dumps(cf0)); p.boot(); ok(call("GET", "/api/state")["name"] == "あたらしい", "入れ替えの途中で電源が切れても、いちばん新しい内容で戻る")
+    [q.unlink() for q in (d / "data/bk").glob("2*.json")]
+    call("POST", "/api/admin/settings", {"name": "ひかえの日"}, A); call("POST", "/api/admin/backup_now", {}, A); p.kill()
+    for q in ("", ".tmp", ".bak", ".old"): (d / ("data/state.json" + q)).write_text('{"lanes": []}')
+    p.boot(); ok(call("GET", "/api/state")["name"] == "ひかえの日" and call("POST", "/api/login", {"name": "おや", "pw": "secret1"})["_s"] == 200, "保存が全部壊れても、毎日の控えから戻る"); p.kill()
+    # 土台4の芯（ニセモノ）
+    (d / "mock/jcore.py").write_text(JCORE); s = J("state.json"); s["lanes"][1].update(stock=9, on=True, p="2"); s["settings"]["sensor"] = True; s["settings"]["name"] = "おうち自販機"; (d / "data/state.json").write_text(json.dumps(s, ensure_ascii=False)); (d / "BOX").write_text("1"); p.boot(); time.sleep(3)
+    k = len(p.text()); r = call("POST", "/api/login", {"name": "こ", "pw": "secret2"}); r = call("POST", "/api/buy", {"lane": 1, "price": 0, "p": "お～いお茶", "rid": "c1"}, r["_sid"]); t = p.text()[k:]; ok(r["ok"] and "PUSH (0, 1851, 1450, 600, 600, 400, True, 2500)" in t and "BOX サーボ1を動かし始めた" in t and "SERVO" not in t, "土台4では、動きの全部を割り込みに任せる")
+    AA = call("POST", "/api/login", {"name": "おや", "pw": "secret1"})["_sid"]; x = call("GET", "/api/admin", sid=AA); ok(x["core"] and x["x"]["life"]["lane"]["1"]["ms"] == 480, "落ちるまでの時間を覚える")
+    ok("箱 1.5秒 サーボ1を動かし始めた" in call("GET", "/api/admin/report", sid=AA)["text"] and J("tasks.json"), "報告に、固まる前のできごとが入る"); p.kill(); (d / "mock/jcore.py").unlink(); (d / "BOX").unlink(); (d / "data/state.json").write_text(json.dumps({**J("state.json"), "sess": s["sess"], "settings": {**s["settings"], "sensor": False}}, ensure_ascii=False)); (d / "data/config.json").write_text(json.dumps(cf0)); p.boot()
+
+
+JCORE = '''
+import os
+_n = 0
+def init(p, s): print("CORE", p, s); return True
+_t = 0
+def ticks():
+    global _t
+    _t += 6; return _t
+def tune(): pass
+def set(n, us, ms): print("CSET", n, us, ms)
+def push(*a):
+    global _n
+    print("PUSH", a); _n = 5; return True
+def state():
+    global _n
+    _n -= 1
+    return (_n > 0, True, 480)
+def put(s): print("BOX", s)
+def at(n): pass
+def last():
+    try: os.stat("BOX")
+    except OSError: return None
+    return (0, 3, [(1000, "起動"), (1500, "サーボ1を動かし始めた")])
+'''
 
 
 def _quiet(f):

@@ -1,0 +1,63 @@
+/* 自販機AI。言葉を読むモデルも返事も、このスマホの中だけで動く。外へは何も送らない */
+const AI=(()=>{const B=512,n=AIM.k.length,raw=atob(AIM.w),W=new Int8Array(B*n);for(let i=0;i<W.length;i++){const c=raw.charCodeAt(i>>1);W[i]=(i&1?c&15:c>>4)-8}
+const norm=s=>s.normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt()-96)).replace(/[\s、。!?・「」~〜…]/g,'').replace(/[0-9]+/g,'N').replace(/p/g,'P').replace(/n列/g,'N列').replace(/n番/g,'N番').replace(/n時/g,'N時');
+const feats=s=>{s='^'+norm(s)+'$';const v=new Set;for(let k=1;k<4;k++)for(let i=0;i+k<=s.length;i++){let h=2166136261;for(let j=i;j<i+k;j++)h=Math.imul(h^s.charCodeAt(j),16777619)>>>0;v.add(((h^h>>>15)>>>0)%B)}return [...v]};
+const read=s=>{const f=feats(s),q=Math.sqrt(f.length),z=AIM.b.map((b,i)=>{let a=0;for(const x of f)a+=W[x*n+i];return a*AIM.s/q+b}),m=Math.max(...z),e=z.map(x=>Math.exp(x-m)),t=e.reduce((a,b)=>a+b);return AIM.k.map((k,i)=>({k,p:e[i]/t})).sort((a,b)=>b.p-a.p)};
+return {norm,read}})();
+const AIN={get:'もらう',find:'種類で探す',stock:'在庫を見る',pick:'おすすめ',stuck:'出てこない',help:'使い方',hello:'あいさつ',history:'自分の記録',year:'今年のまとめ',count:'年越しの画面',ask:'リクエスト',off:'列を止める',on:'列を動かす',refill:'補充を始める',done:'補充を終わる',full:'満タンにした',when:'いつなくなる？',why:'原因を調べる',check:'健康診断',sales:'出した記録',update:'更新を見る',boot:'再起動',gon:'友達Wi-Fiをつける',goff:'友達Wi-Fiを消す',theme:'飾りを変える',plan:'予定',life:'本体の記憶'},
+AADM=['off','on','refill','done','full','when','why','check','sales','update','boot','gon','goff','theme','plan','life'];
+let chat=[],aiEx=[],aiPick=[];
+/* 商品名から分かること。名前からの推測なので、体に関わることはラベルを見てもらう */
+const TAG=[['甘い',/甘い|あまい|ジュース/,/オレ|qoo|レモン|lemon|コーラ|サイダー|ジュース|りんご|みかん|ぶどう|ココア|ミルク|ファンタ|カルピス|オレンジ/i],['すっぱい',/すっぱい|酸っぱい|レモン/,/レモン|lemon|梅|グレープフルーツ/i],['炭酸',/炭酸|しゅわ/,/コーラ|サイダー|ソーダ|炭酸|ファンタ|ジンジャー/i],['お茶',/お茶|茶色/,/茶|ティー/i],['コーヒー',/コーヒー|カフェオレ/,/コーヒー|カフェ|珈琲|ボス|ラテ/i],['水',/^水|お水/,/水|いろはす|天然/i]];
+const caf=p=>/コーヒー|カフェ|珈琲|ボス|ラテ|紅茶|コーラ|ココア|エナジー/i.test(p.name)||/茶/.test(p.name)&&!/麦茶|むぎ茶|コーン茶|ルイボス|そば茶|黒豆/.test(p.name);
+/* 文の中の商品と列を見つける */
+function aiParse(t){const nt=AI.norm(t),z=t.normalize('NFKC'),kan='一二三四五六';let lane=null,m=z.match(/([1-6一二三四五六])\s*(?:列|番)/);if(m){lane=kan.indexOf(m[1]);if(lane<0)lane=+m[1]-1}
+ let best=null,bl=1;for(const l of S.lanes){if(!l.p)continue;const N=AI.norm(l.p.name);for(let a=0;a<N.length;a++)for(let b=N.length;b>a+bl;b--){const w=N.slice(a,b);if(w==='お茶'||w==='ちゃ')continue;if(nt.includes(w)&&w.length>bl&&w.length>=Math.min(3,N.length*.4)){best=l;bl=w.length;m=w}}}
+ let rest=z.replace(/[ァ-ヶ]/g,c=>c);if(best){const i=nt.indexOf(m);rest=nt.slice(0,i)+'P'+nt.slice(i+m.length)}return {lane,l:best,all:/全部|ぜんぶ|すべて|全て/.test(t),rest}}
+function aiAim(t,q){const g=s=>{const v=new Set;s='^'+AI.norm(s)+'$';for(let i=0;i<s.length-1;i++)v.add(s.slice(i,i+2));return v},a=g(t);let b=0,k=null;for(const [x,y] of aiEx){const c=g(x),n=[...c].filter(w=>a.has(w)).length,r=n/(a.size+c.size-n);if(r>b){b=r;k=y}}const L=AI.read(q.rest);if(k&&b>.6)return [{k,p:1},...L.filter(x=>x.k!==k)];return L}
+const can=()=>S.me&&S.me.admin&&!S.guest,jump=(a,t)=>[t||'開く',()=>{app=a;go('admin')}],bul=L=>`<ul>${L.map(x=>`<li>${x}</li>`).join('')}</ul>`;
+/* 管理の操作。何をするかを見せて、押してから動かす */
+const doIt=(t,fn,yes='はい、する')=>({t,b:[[yes,async()=>{await fn();await refresh(true);return 'できました。'}],['やめる',()=>'やめました。']]});
+const laneOf=q=>q.l&&q.lane==null?S.lanes.filter(x=>x.id===q.l.id).map(x=>x.i):q.all?S.lanes.filter(x=>x.p).map(x=>x.i):q.lane==null?null:[q.lane];
+const laneT=L=>L.map(i=>`${i+1}列${S.lanes[i].p?`（${esc(S.lanes[i].p.name)}）`:''}`).join('、');
+const setL=async(L,b)=>{for(const i of L)await api('admin/lane',{i,...b})};
+const see=l=>[esc(l.p.name)+'を見る',()=>{go('shop');setTimeout(()=>pick(lanes().findIndex(x=>x.i===l.i)),450)}];
+const AIA={
+hello(q,t){const h=new Date(mnow()+324e5).getUTCHours();if(/ありがと|サンキュ|助かった|すごい/.test(t))return {t:'どういたしまして。'};if(/バイバイ|ばいばい|またね/.test(t))return {t:'またどうぞ。'};if(/誰|だれ|名前/.test(t))return {t:`${esc(S.name)}のAIです。自販機のことだけ答えます。`};if(/あけまして/.test(t))return {t:'あけましておめでとうございます。今年もよろしくお願いします。'};return {t:`${h<5?'こんばんは':h<11?'おはようございます':h<18?'こんにちは':'こんばんは'}。何か飲みますか？`,b:[['おすすめ',()=>aiSay('おすすめは？')]]}},
+help(){return {t:'自販機の画面でボトルを選び、下のボタンを長押しすると出ます。わたしには、こんなふうに話しかけてください。'+bul(['甘いのある？','むぎ茶あと何本？','出てこない',...(can()?['2列を止めて','いつなくなる？','調子が悪い']:[])]),b:[['自販機を開く',()=>go('shop')]]}},
+get(q){if(!q.l)return AIA.pick();const L=S.lanes.filter(x=>x.id===q.l.id),l=L.find(x=>!why(x));return l?{t:`${esc(l.p.name)}は${l.i+1}列にあります。のこり${l.stock}本です。長押しで出せます。`,b:[see(l)]}:{t:`${esc(q.l.p.name)}は、いま${esc(why(q.l))}です。`,b:[['ほかのおすすめ',()=>aiSay('おすすめは？')]]}},
+find(q,t){if(/アレルギー/.test(t))return {t:'アレルギーのことは答えられません。商品名しか知らないので、必ずボトルのラベルを見てください。'};const A=lanes().filter(l=>!why(l)),no=/ない(の|もの|やつ|飲)|なし|抜き|じゃない|ノン|くない|入ってない/.test(t);let L,w,n='';if(/カフェイン/.test(t)){L=A.filter(l=>caf(l.p)!==no);w=no?'カフェインが入っていなさそうな':'カフェインが入っていそうな';n='商品名からの推測です。体のために避けているなら、ボトルのラベルを見てください。'}
+ else if(/温か|あったか|あたたか/.test(t)){L=A.filter(l=>l.p.temp==='hot');w='あたたかい'}else if(/冷た|つめた/.test(t)){L=A.filter(l=>l.p.temp==='cold');w='つめたい'}else if(/小さ/.test(t)){L=A.filter(l=>l.p.size==='S');w='小さい'}
+ else if(/苦い|さっぱり/.test(t)){L=A.filter(l=>!TAG[0][2].test(l.p.name));w='甘くなさそうな'}else{const g=TAG.find(x=>x[1].test(t));if(!g)return AIA.stock({});const x=no&&g[0]==='甘い'&&/茶/.test(t)?A.filter(l=>/茶/.test(l.p.name)):A.filter(l=>g[2].test(l.p.name)!==no);L=x;w=g[0]+(no?'ではなさそうな':g[0]==='甘い'||g[0]==='すっぱい'?'':'の仲間の')}
+ L=L.filter((l,i)=>L.findIndex(x=>x.id===l.id)===i);return L.length?{t:`${w}ものは、これです。${n}`,b:L.slice(0,4).map(see)}:{t:`${w}ものは、今ありません。${n}`,b:[['入れてほしいと送る',()=>go('me')]]}},
+stock(q){if(q.l){const L=S.lanes.filter(x=>x.id===q.l.id),n=L.reduce((a,x)=>a+x.stock,0);return {t:`${esc(q.l.p.name)}は、のこり${n}本です。${L.every(x=>why(x))?`いまは${esc(why(L[0]))}です。`:''}`,b:n?[see(q.l)]:[]}}if(q.lane!=null){const l=S.lanes[q.lane];return {t:l.p?`${q.lane+1}列は${esc(l.p.name)}、のこり${l.stock}本です。`:`${q.lane+1}列は空です。`}}return {t:'今あるのは、これです。'+bul(lanes().map(l=>`${l.i+1}列 ${esc(l.p.name)}　<b>${why(l)||l.stock+'本'}</b>`))}},
+pick(){const L=aiPick.map(x=>({l:S.lanes[x.i],w:x.why})).filter(x=>x.l&&x.l.p&&!why(x.l));if(!L.length)return {t:'今は出せる商品がありません。'};return {t:`<b>${esc(L[0].l.p.name)}</b>はどうですか？${esc(L[0].w)}。`,b:L.slice(0,3).map(x=>see(x.l))}},
+stuck(){return S.stuck?{t:'小さく揺らして、引っかかりをほぐします。取り出し口に手を入れないでください。',b:[['揺らす',()=>stuck()]]}:{t:'5分以内にもらった商品が見つかりません。取り出し口をのぞいて、無ければ家の人に知らせてください。',b:can()?[['原因を調べる',()=>aiSay('なぜ出ない？')]]:[]}},
+async history(){const r=await api('my');return {t:`今月は${r.month}本もらいました。${r.top.length?'よくもらうのは'+r.top.map(x=>`「${esc(x[1])}」${x[0]}本`).join('、')+'です。':''}`,b:[['くわしく見る',()=>go('me')]]}},
+async year(){return {t:yearText(await api('year'))}},
+count(){return {t:'年越しの画面は12月31日の23時に始まります。今すぐ試すこともできます。',b:[['カウントダウンを試す',()=>preview('count')],['初日の出を見る',()=>preview('new')]]}},
+ask(){return {t:'マイページの「入れてほしい商品」から、管理者に送れます。',b:[['マイページを開く',()=>go('me')]]}},
+off(q){const L=laneOf(q);return L?doIt(`${laneT(L)}を止めます。いいですか？`,()=>setL(L,{on:false})):{t:'どの列を止めますか？「2列を止めて」のように言ってください。'}},
+on(q){const L=laneOf(q);return L?doIt(`${laneT(L)}を出せるようにします。中に引っかかりが無いか、先に見てください。`,()=>setL(L,{on:true})):{t:'どの列を動かしますか？「2列を動かして」のように言ってください。'}},
+refill(){return doIt('補充を始めます。終わるまで商品は出ません。',()=>api('admin/refill',{on:true}),'補充を始める')},done(){return doIt('補充を終わります。扉は閉めましたか？',()=>api('admin/refill',{on:false}),'補充を終わる')},
+full(q){const L=laneOf(q);return doIt(`${L&&!q.all?laneT(L):'全部の列'}を満タンにした、と記録します。`,async()=>{if(L&&!q.all)for(const i of L)await api('admin/full',{i});else await api('admin/full',{i:'all'})})},
+async when(q){const r=(await api('admin/ai')).stock.filter(x=>!q.l||x.p===q.l.id);return {t:r.length?'今のペースだと、こうなりそうです。'+bul(r.map(x=>`${esc(x.n)}（のこり${x.stock}本）　<b>${x.in?x.day+'ごろ':'今日中'}</b>${x.sure?'':'　記録が少ないので目安'}`)):'まだ予測できません。3日分くらいの記録がたまると分かります。',b:[jump('brain','AIの見立てを開く')]}},
+async why(){const r=(await api('admin/ai')).causes;return {t:r.length?`あやしい順に${r.length}つあります。`+bul(r.slice(0,3).map(x=>`<b>${esc(x.t)}</b><br>${esc(x.f)}`)):'今の記録からは、悪いところは見つかりません。',b:[jump('check','健康診断をする')]}},
+check(){return {t:'電波、時計、メモリ、サーボなどを全部調べます。10秒ほどかかります。',b:[jump('check','健康診断を始める')]}},
+async sales(){const s=await api('admin/sales'),k=new Date(mnow()+324e5).toISOString().slice(0,10),d=Object.entries(s.days).sort((a,b)=>a[0]<b[0]?1:-1).slice(0,7),v=(s.days[k]||[0])[0];return {t:`今日は${v}本、最近の7日で${d.reduce((a,x)=>a+x[1][0],0)}本出ました。`,b:[jump('sales','グラフを見る')]}},
+update(){return {t:`今の版は${esc(S.version)}です。新しい版があるかは「更新」で確認できます。`,b:[jump('update','更新を開く')]}},
+boot(){return doIt('再起動します。30秒ほど使えなくなります。',()=>api('admin/reboot',{}),'再起動する')},
+gon(){return {...doIt('友達Wi-Fiをオンにします。',()=>api('admin/guest',{guest_on:true}),'オンにする'),}},goff(){return doIt('友達Wi-Fiをオフにします。つないでいる友達は切れます。',()=>api('admin/guest',{guest_on:false}),'オフにする')},
+theme(q,t){const k=[[/桜|春/,'spring'],[/夏|泡/,'summer'],[/秋|落ち葉/,'autumn'],[/ハロウィン/,'halloween'],[/クリスマス/,'xmas'],[/お?正月|新年/,'newyear'],[/年末|大みそか/,'yearend'],[/冬|雪/,'winter'],[/なし|消して/,'off'],[/自動|季節/,'auto']].find(x=>x[0].test(t));return k?doIt(`飾りを「${THEME[k[1]]}」にします。`,()=>api('admin/settings',{theme:k[1]})):{t:'どの飾りにしますか？',b:['auto','spring','summer','autumn','winter','newyear'].map(x=>[THEME[x],async()=>{await api('admin/settings',{theme:x});await refresh(true);return THEME[x]+'にしました。'}])}},
+plan(){return {t:'日時を決めて、列、飾り、お知らせ、再起動を動かせます。',b:[jump('plan','予定を開く')]}},life(){return {t:'サーボの回数、詰まりの記録、角度の提案を見られます。',b:[jump('life','本体の記憶を開く')]}}};
+/* 会話 */
+async function aiRun(k,q,t){if(AADM.includes(k)&&!can())return {t:k==='why'||k==='when'?'くわしいことは管理者の画面で分かります。家の人に知らせてください。':'その操作は、管理者だけができます。'};return AIA[k](q,t)}
+async function aiSay(t){t=t.trim().slice(0,60);if(!t)return;if(view!=='ai')go('ai');chat.push({me:1,t:esc(t)});const m={t:'',wait:1};chat.push(m);drawChat();const q=aiParse(t),L=aiAim(t,q);let k=L[0].k;if(!q.l&&(k==='get'||L[0].p<.6)&&!AADM.includes(k)&&(/カフェイン|アレルギー/.test(t)||TAG.some(x=>x[1].test(t)))){k='find';L[0]={k,p:1}}try{const r=L[0].p<.34?{t:'こういうことですか？',b:[...L.slice(0,3).filter(x=>!AADM.includes(x.k)||can()).map(x=>[AIN[x.k],async()=>{aiTeach(t,x.k);return aiRun(x.k,q,t)}])]}:await aiRun(k,q,t);Object.assign(m,r,{q,src:t})}catch(e){m.t=esc(e.message)}m.wait=0;if(chat.length>40)chat=chat.slice(-40);drawChat()}
+const aiTeach=(t,k)=>{aiEx=[...aiEx.filter(x=>x[0]!==t),[t,k]];if(can())api('admin/ai_learn',{text:t.slice(0,40),k}).catch(()=>{})};
+function drawChat(){const C=$('#ch');if(!C)return;const last=chat.length-1;C.innerHTML=chat.map((m,i)=>`<div class="msg ${m.me?'me':''}">${m.wait?'<span class="dots" aria-label="考えています"><i></i><i></i><i></i></span>':m.t}${m.b&&i===last?`<div class="acts">${m.b.map((b,j)=>`<button class="btn sub" data-b="${j}">${b[0]}</button>`).join('')}</div>`:''}</div>${!m.me&&!m.wait&&m.src&&i===last?`<button class="wrong" data-w>ちがうことを聞いた</button>`:''}`).join('')||'<div class="msg">何でも聞いてください。自販機のことなら答えます。</div>';
+ C.querySelectorAll('[data-b]').forEach(b=>b.onclick=async()=>{const m=chat[last],f=m.b[+b.dataset.b];C.querySelectorAll('button').forEach(x=>x.disabled=true);try{const r=await f[1]();m.b=null;if(typeof r==='string')chat.push({t:r});else if(r&&r.t)chat.push(r)}catch(e){m.b=null;chat.push({t:esc(e.message)})}drawChat()});
+ const w=$('[data-w]',C);if(w)w.onclick=()=>{const m=chat[last];dialog(`<h2>何をしたかったですか？</h2><p>「${esc(m.src)}」の意味を選ぶと${can()?'覚えます':'答え直します'}。</p><div class="opts">${Object.entries(AIN).filter(([k])=>!AADM.includes(k)||can()).map(([k,t])=>`<button class="btn sub" data-k="${k}">${t}</button>`).join('')}</div><button class="btn wide" data-x>やめる</button>`,d=>d.querySelectorAll('[data-k]').forEach(b=>b.onclick=async()=>{d.close();const k=b.dataset.k;aiTeach(m.src,k);let r;try{r=await aiRun(k,m.q,m.src)}catch(e){r={t:esc(e.message)}}chat.push(r);drawChat()}))};
+ scrollTo({top:document.body.scrollHeight,behavior:'smooth'})}
+async function drawAI(){const P=$('#page');if(!S.me)return drawLogin();const Q=['おすすめは？','甘いのある？','あと何本？','出てこない',...(can()?['いつなくなる？','調子が悪い','2列を止めて']:['使い方'])];
+ P.innerHTML=`<div class="head"><h1>自販機AI</h1></div><div id="ch" class="chat" role="log" aria-live="polite"></div><div class="chatbar glass"><div class="chips">${Q.map(x=>`<button type="button" class="btn sub">${x}</button>`).join('')}</div><form id="cf"><input name="t" maxlength="60" placeholder="話しかける" aria-label="話しかける" autocomplete="off" enterkeyhint="send"><button class="btn">送る</button></form></div>`;
+ P.querySelectorAll('.chips button').forEach(b=>b.onclick=()=>aiSay(b.textContent));$('#cf').onsubmit=e=>{e.preventDefault();const i=e.target.t,t=i.value;i.value='';aiSay(t)};drawChat();try{const r=await api('ai');aiEx=r.ex;aiPick=r.pick}catch(e){if(e.status===404)chat=[{t:'いま、AIはオフです。管理者が「アプリ」でオンにできます。'}],drawChat()}}

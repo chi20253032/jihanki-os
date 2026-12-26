@@ -53,13 +53,18 @@ class Probe:
     def __init__(self, target):
         self.data = b"GET " + target.encode() + b" HTTP/1.1\r\nHost: self\r\n\r\n"
         self.out = bytearray()
+        self.size = 0
+        self.keep = 16_000 if target.startswith("/api/") else 1000      # 画面は大きいので、ため込まずに大きさだけ数える
 
     async def read(self, n):
         d, self.data = self.data[:n], self.data[n:]
         return d
 
     def write(self, b):
-        self.out.extend(b)
+        self.size += len(b)
+        n = self.keep - len(self.out)
+        if n > 0:
+            self.out.extend(b[:n])
 
     async def drain(self):
         pass
@@ -88,7 +93,7 @@ class Server:
         p = Probe(target)
         await self._serve(p, p)
         head, _, body = bytes(p.out).partition(b"\r\n\r\n")
-        return int(head.split(b" ")[1]), body
+        return int(head.split(b" ")[1]), body, p.size - len(head) - 4
 
     async def start(self, port):
         return await asyncio.start_server(self._client, "0.0.0.0", port, 8)

@@ -7,6 +7,7 @@ from kernel import now
 class Main:
     title = "友達Wi-Fiの記録"
     about = "だれがつないでいるか、通信量、混み具合を残します"
+    can = ("wifi",)
 
     def __init__(self, a):
         self.a = a
@@ -50,7 +51,7 @@ class Main:
         self.last = {ip: v[0] for ip, v in c.items()}
 
     async def run(self):
-        step = self.a.cfg.get("friends_step", 300)
+        step = self.a.opt("friends_step", 300)
         while True:
             await asyncio.sleep(min(5, step))
             self.n += min(5, step)

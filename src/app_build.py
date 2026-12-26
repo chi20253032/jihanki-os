@@ -7,6 +7,7 @@ from web import ApiError
 class Main:
     title = "組み立て案内"
     about = "サーボを1個ずつ動かして、付ける位置を決めます"
+    can = ("servo",)
 
     def __init__(self, a):
         self.a = a
@@ -39,7 +40,8 @@ class Main:
                 self.a.busy = "test"
                 try:
                     self.a.hw.set(n, angle)
-                    await asyncio.sleep(self.a.cfg.get("servo_hold", 3))
+                    self.a.apps.event("moved", n, None, "test")
+                    await asyncio.sleep(self.a.opt("servo_hold", 3))
                 finally:
                     self.a.hw.off(n)
                     self.a.busy = ""
@@ -51,7 +53,7 @@ class Main:
         hw = self.a.hw
         if hw.blocked():
             return {"r": "blocked"}
-        for _ in range(self.a.cfg.get("sensor_wait", 2000)):
+        for _ in range(self.a.opt("sensor_wait", 2000)):
             if not hw.sensor.value():
                 return {"r": "seen"}
             await asyncio.sleep_ms(4)

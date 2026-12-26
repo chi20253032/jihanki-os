@@ -11,14 +11,16 @@ import network
 
 import crypt
 import portal
+import kernel
 import setup_ap
+from clock import Clock
 from apps import Apps
 import updater
 import base
 from base import Base
 from drivers import Hardware
 from guard import Guard
-from kernel import BOOTS, Kernel, append, last_boot, now, reset, take, today
+from kernel import BOOTS, Kernel, append, black_box, last_boot, note, now, quiet, reset, take, today
 from store import Store, arms, load_config
 from web import ApiError, Server
 
@@ -59,6 +61,11 @@ class App:
         self.boot = boot
         self.k = Kernel()
         self.cfg = load_config()
+        if self.cfg.get("test"):
+            kernel.SHIFT = self.cfg.get("shift", 0)
+        self.time = Clock()
+        self.slot = slot
+        self.box = (black_box() or (0, []))[1]      # 前の起動の、最後のできごと
         self.st = Store()
         self.d = self.st.d
         self.hw = Hardware()
@@ -116,6 +123,8 @@ class App:
             "POST /api/ask": (self.ask, 1),
             "POST /api/family": (self.family, 1),
             "GET /api/state": (self.state, 0),
+            "GET /api/time": (self.time_now, 0),
+            "POST /api/admin/rollback": (self.rollback, 2),
             "POST /api/register": (self.register, 0),
             "POST /api/login": (self.login, 0),
             "POST /api/logout": (self.logout, 0),
@@ -241,7 +250,7 @@ class App:
             raise ApiError("控えのファイルではないか、壊れています")
         for k in ("products", "lanes", "servos", "users", "next_id", "days"):
             self.d[k] = d[k]
-        for k in ("lane_days", "seed", "asks", "jams", "made"):
+        for k in ("lane_days", "seed", "asks", "jams", "made", "plans"):
             if k in d:
                 self.d[k] = d[k]
         arms(self.d)
@@ -300,8 +309,10 @@ class App:
         return out + self.apps.alerts()
 
     async def dispatch(self, req):
-        if req.method == "POST" or req.path != "/api/state":
+        if req.method == "POST" or req.path not in ("/api/state", "/api/time"):
             self.used()
+        if req.method == "POST":
+            note("操作 " + req.path)
         key = req.method + " " + req.path
         route = self.routes.get(key) or self.apps and self.apps.routes.get(key)
         if not route:
@@ -672,15 +683,24 @@ class App:
                 p["price"] = 0
             out.append({"i": i, "id": lane["p"], "p": p, "stock": lane["stock"], "on": lane["on"],
                         "ok": self.sellable(i) and not (isg and not lane.get("guest", True))})
-        return {"name": self.d["settings"]["name"], "nap": self.nap, "theme": self.d["settings"]["theme"], "busy": self.busy or ("refill" if self.refill else ""), "going": self.going, "boot": self.boot_id, "lanes": out, "me": self.me(uid),
+        return {"name": self.d["settings"]["name"], "nap": self.nap, "event": self.d["settings"]["event"], "theme": self.d["settings"]["theme"], "busy": self.busy or ("refill" if self.refill else ""), "going": self.going, "boot": self.boot_id, "lanes": out, "me": self.me(uid),
                 "version": self.ver["version"], "token": self.token, "reg": self.d["settings"]["reg_open"],
                 "stuck": self.stuck_lane(uid), "known": known, "guest": req.guest, "limit": self.d["settings"]["guest_limit"],
                 "first": not any(u["admin"] for u in self.d["users"].values())}
+
+    async def time_now(self, req, uid):
+        return {"ms": self.time.ms(), "fine": self.time.ref is not None}
 
     def stuck_lane(self, uid):
         x = self.apps.on.get("unjam") if self.apps else None
         r = x.recent(uid) if x and uid else None
         return {"i": r[0], "n": r[2]} if r else None
+
+    def wlan_ok(self):
+        return self.wlan.isconnected()
+
+    def hw_blocked(self):
+        return self.hw.blocked()
 
     async def result(self, req, uid):
         r = self.results.get(uid + ":" + req.query.get("rid", ""))
@@ -764,7 +784,10 @@ class App:
                     self.d["pending"] = None
                     raise ApiError("保存できなかったので、出すのをやめました", 500)
                 sv = self.d["servos"][i // 2]
+                note("サーボ%dを動かし始めた" % (i // 2 + 1))
+                self.apps.event("moved", i // 2, i, "sell")
                 ok = await self.hw.push(i // 2, sv["home"], lane["angle"], sv["hold"], self.d["settings"]["sensor"])
+                note("サーボ%dが止まった" % (i // 2 + 1))
                 self.d["pending"] = None
                 if ok:
                     if isg:
@@ -781,6 +804,7 @@ class App:
                     u["balance"] += price
                     lane["stock"] += 1
                     lane["on"] = False
+                    self.apps.event("missed", i)
                     r = {"ok": False, "msg": "商品が出ませんでした。この列は止めてあります", "balance": u["balance"]}
                     self.k.log("warn", "%d列目で商品が落ちませんでした" % (i + 1))
                 self.st.save()
@@ -838,7 +862,7 @@ class App:
                     "slot": self.boot.slot, "note": self.boot.s["note"], "tasks": self.k.tasks, "clock": now()},
             "events": self.k.events[-30:], "alerts": self.alerts(), "boots": self.boots(), "notices": self.notices, "blocked": self.guard.list(), "blocks": self.guard.count,
             "wifi": {"ssid": self.cfg.get("wifi_ssid", ""), "spare": (self.cfg.get("spare") or {}).get("ssid", ""), "now": self.wifi_state}, "version": self.ver, "update": self.upd,
-            "x": self.apps.info(), "apps": self.apps.rows, "safe": self.safe, "base": {"ok": self.base.ok, "n": self.base.number, "part": "AB"[self.base.part], "trial": self.base.trial, "note": self.base.s["note"]},
+            "x": self.apps.info(), "apps": self.apps.rows, "safe": self.safe, "older": self.older(), "core": self.hw.fast, "base": {"ok": self.base.ok, "n": self.base.number, "part": "AB"[self.base.part], "trial": self.base.trial, "note": self.base.s["note"]},
             "repo": self.cfg.get("repo", ""), "can_update": bool(self.cfg.get("update_url")),
         }
 
@@ -943,12 +967,16 @@ class App:
     async def test(self, req, uid):
         i = number(req.body["i"], 0, 5, "列")
         self.idle()
+        angle = self.d["lanes"][i]["angle"]
+        if "angle" in req.body:                 # 保存せずに、別の角度を試す
+            angle = number(req.body["angle"], 45, 135, "角度")
         async with self.lock:
             self.busy = "test"
+            self.apps.event("moved", i // 2, i, "test")
             try:
                 sv = self.d["servos"][i // 2]
                 sensor = self.d["settings"]["sensor"]
-                ok = await self.hw.push(i // 2, sv["home"], self.d["lanes"][i]["angle"], sv["hold"], sensor)
+                ok = await self.hw.push(i // 2, sv["home"], angle, sv["hold"], sensor)
             finally:
                 self.busy = ""
         return {"msg": "動かしました" if not sensor else ("落下を確認しました" if ok else "落下センサーは反応しませんでした")}
@@ -1020,9 +1048,11 @@ class App:
         if "shake" in b:
             s["shake"] = number(b["shake"], 4, 20, "揺らす角度")
         if "theme" in b:
-            if b["theme"] not in ("auto", "off", "spring", "summer", "autumn", "winter", "halloween", "xmas", "newyear"):
+            if b["theme"] not in ("auto", "off", "spring", "summer", "autumn", "winter", "halloween", "xmas", "yearend", "newyear"):
                 raise ApiError("そのテーマはありません")
             s["theme"] = b["theme"]
+        if "event" in b:
+            s["event"] = bool(b["event"])
         if "power_min" in b:
             s["power_min"] = number(b["power_min"], 10, 240, "おやすみまでの時間")
         if "app" in b:                  # アプリのオンとオフ
@@ -1143,7 +1173,7 @@ class App:
                     await self.leave("戻る機能の試験" if test else "土台の更新", 60 if test else 45)
                     await self.base.launch(b)
                     raise updater.UpdateError(self.base.s["note"])
-                await updater.install(base, m, self.boot.spare(), progress)
+                await updater.install(base, m, self.boot.spare(), progress, self.slot)
                 self.boot.stage()
                 if self.base.newer(m):
                     with open("data/base_next", "w") as f:
@@ -1161,6 +1191,42 @@ class App:
             finally:
                 self.busy = ""
                 self.going = None
+
+    def older(self):
+        """戻れる前の版。無ければ None"""
+        old = self.boot.spare()
+        try:
+            os.stat(old + "/ok")
+            with open(old + "/version.json") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    async def rollback(self, req, uid):
+        """前の版に戻す。前の版が動かなければ、自動で今の版に帰ってくる"""
+        self.idle()
+        v = self.older()
+        if not v or self.boot.is_trial or self.base.trial:
+            raise ApiError("今は前の版に戻せません", 409)
+        n = {"day": "", "last": 0, "bad": []}       # 夜の自動更新が、すぐ今の版に戻さないようにする
+        try:
+            os.stat("data/night.json")
+            with open("data/night.json") as f:
+                n.update(json.load(f))
+        except (OSError, ValueError):
+            pass
+        if self.ver["build"] not in n["bad"]:
+            n["bad"] = (n["bad"] + [self.ver["build"]])[-5:]
+        with open("data/night.json", "w") as f:
+            json.dump(n, f)
+        self.boot.stage()
+
+        async def later():
+            async with self.lock:
+                await self.leave("前の版に戻すため", 40)
+                reset("前の版（%s）に戻しました" % v["version"])
+        asyncio.create_task(later())
+        return {"ok": True}
 
     async def reboot(self, req, uid):
         self.idle()
@@ -1251,6 +1317,15 @@ class App:
         led = self.hw.led
         lit = None
         while True:
+            left = self.time.to_new_year() if self.d["settings"]["event"] else None
+            if left is not None and -10_000 < left <= 10_000:      # 年越し。10秒前から1秒ごと、0時からは10秒お祝いの点滅
+                await asyncio.sleep_ms(left % 1000 if left > 0 else 1)
+                led.on()
+                await asyncio.sleep_ms(120)
+                led.off()
+                await asyncio.sleep_ms(60)
+                lit = False
+                continue
             if not self.wlan.isconnected():
                 lit = not lit
                 (led.on if lit else led.off)()
@@ -1279,25 +1354,27 @@ class App:
             if self.low_mem == 1:
                 self.results.clear()
                 self.k.log("warn", "メモリが少なくなりました（残り%dKB）" % (gc.mem_free() // 1024))
-            if self.low_mem > 6 and not self.lock.locked() and not self.boot.is_trial:
+            if self.low_mem > 6 and not quiet() and not self.lock.locked() and not self.boot.is_trial:
                 async with self.lock:
                     self.st.save()
                     await self.leave("調子を整えるため", 30)
                     reset("メモリが足りなくなったので再起動しました")
 
     async def t_clock(self):
-        import ntptime
-        hosts = ("ntp.nict.jp", "time.google.com", "pool.ntp.org")
+        host = self.cfg.get("ntp_host")
+        if self.cfg.get("test") and not host:
+            return
+        hosts = (host,) if host else ("ntp.nict.jp", "time.google.com", "pool.ntp.org")
         n = 0
         while True:
             wait = 5
             if self.wlan.isconnected():
-                ntptime.host = hosts[n % 3]
+                h = hosts[n % len(hosts)]
                 n += 1
                 try:
-                    ntptime.settime()
+                    await self.time.sync(h, self.cfg.get("ntp_port", 123))
                     n = 0
-                    wait = 21600
+                    wait = 3600
                 except (OSError, OverflowError):
                     wait = 10 if n < 12 else 60
                     if n % 6 == 3 and not now() and await self.web_time():
@@ -1332,6 +1409,7 @@ class App:
                 self.k.log("error", "新しい版が正しく動かないので、やり直します")
                 reset("新しい版が正しく動きませんでした")
         self.boot.healthy()
+        self.k.remember()
         if self.base.trial:         # 新しい土台は、Wi-Fiと画面が動いて初めて正式採用
             for _ in range(self.cfg.get("base_health", 45)):
                 if self.wlan.isconnected() and await self.self_test():
@@ -1372,10 +1450,10 @@ class App:
 
     async def self_test(self):
         try:
-            code, page = await self.web.probe("/")
-            if code != 200 or len(page) < 5000:
+            code, _, size = await self.web.probe("/")
+            if code != 200 or size < 5000:
                 return False
-            code, body = await self.web.probe("/api/state")
+            code, body, _ = await self.web.probe("/api/state")
             return code == 200 and "lanes" in json.loads(body)
         except Exception as e:
             self.k.log("info", "自己確認: %r" % e)

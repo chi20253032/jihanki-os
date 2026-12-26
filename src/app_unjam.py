@@ -11,6 +11,7 @@ MAX = 3             # 1本につき3回まで
 class Main:
     title = "詰まり対策"
     about = "「出てこない」ボタン、詰まりやすい列のお知らせ、慣らしテスト"
+    can = ("servo",)
 
     def __init__(self, a):
         self.a = a
@@ -38,6 +39,7 @@ class Main:
             a.busy = "shake"
             try:
                 n = i // 2
+                a.apps.event("moved", n, i, "shake")
                 await a.hw.shake(n, a.d["servos"][n]["home"], a.d["settings"]["shake"])
             finally:
                 a.busy = ""
@@ -55,6 +57,7 @@ class Main:
             j = self.a.d["jams"].setdefault(str(i), {"n": 0, "t": 0})
             j["n"] += 1
             j["t"] = now()
+            self.a.apps.event("jam", i)
         if x[2] == MAX:
             self.a.notices.append({"t": now(), "m": "%d列目で、3回揺らしても商品が出てこないと知らせがありました" % (i + 1)})
             self.a.notices = self.a.notices[-10:]

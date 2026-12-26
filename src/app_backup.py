@@ -13,6 +13,7 @@ KEEP = 7
 class Main:
     title = "自動の控え"
     about = "毎日、データの控えを取って7日分残します"
+    can = ("restore",)
 
     def __init__(self, a):
         self.a = a
@@ -39,7 +40,7 @@ class Main:
             os.remove(DIR + "/" + d + ".json")
 
     async def run(self):
-        await asyncio.sleep(self.a.cfg.get("backup_wait", 90))
+        await asyncio.sleep(self.a.opt("backup_wait", 90))
         while True:
             if now() and today() not in self.days() and not self.a.lock.locked():
                 self.make()

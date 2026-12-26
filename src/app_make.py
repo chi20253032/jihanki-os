@@ -8,6 +8,7 @@ from web import ApiError
 class Main:
     title = "本体づくり"
     about = "組み立てのチェックリスト、材料、寸法、配線の図"
+    can = ("servo", "secret", "system")
 
     def __init__(self, a):
         self.a = a
@@ -36,9 +37,9 @@ class Main:
     def hide(self, s):
         """名前、Wi-Fi名、パスワード、置き場所を伏せる。長いものから先に消す"""
         a = self.a
-        sp = a.cfg.get("spare") or {}
+        sp = a.opt("spare") or {}
         words = [u["name"] for u in a.d["users"].values()]
-        words += [a.cfg.get("wifi_ssid"), a.cfg.get("wifi_pass"), sp.get("ssid"), sp.get("pass"), a.d["settings"].get("guest_pass"), a.cfg.get("update_key")]
+        words += [a.opt("wifi_ssid"), a.opt("wifi_pass"), sp.get("ssid"), sp.get("pass"), a.d["settings"].get("guest_pass"), a.opt("update_key")]
         for w in sorted([w for w in words if w], key=len, reverse=True):
             s = s.replace(w, "＊＊")
         return s
@@ -61,6 +62,8 @@ class Main:
         for n, t in a.k.tasks.items():
             if t["restarts"]:
                 out.append("やり直し %s %d回" % (n, t["restarts"]))
+        for t, m in a.box:
+            out.append("箱 %.1f秒 %s" % (t / 1000, m))
         for b in a.boots()[-5:]:
             out.append("起動 %s%s" % ("！" if b["bad"] else "", b["m"]))
         ev = [e for e in a.k.events if e["l"] in ("warn", "error")][-12:]

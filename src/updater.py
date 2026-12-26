@@ -151,7 +151,26 @@ def file_sha(path):
     return crypt.hexed(h.digest())
 
 
-async def install(base, m, slot, progress):
+def reuse(have, f, path):
+    """今の版に同じ中身のファイルがあれば、写して済ませる"""
+    if not have:
+        return False
+    try:
+        old = have + "/" + f["path"]
+        if os.stat(old)[6] != f["size"] or file_sha(old) != f["sha256"]:
+            return False
+        with open(old, "rb") as a:
+            with open(path, "wb") as b:
+                while True:
+                    d = a.read(1024)
+                    if not d:
+                        return True
+                    b.write(d)
+    except OSError:
+        return False
+
+
+async def install(base, m, slot, progress, have=None):
     total = sum(f["size"] for f in m["files"])
     wipe(slot)
     v = os.statvfs(".")
@@ -169,11 +188,14 @@ async def install(base, m, slot, progress):
         async def go():
             with open(path, "wb") as out:
                 await fetch("%s%d/%s" % (base, m["build"], f["path"]), out.write, f["size"])
-        await retry(go)
+        if not reuse(have, f, path):
+            await retry(go)
         if file_sha(path) != f["sha256"]:       # フラッシュから読み直して確認
             raise UpdateError("ファイルが壊れています: " + f["path"])
         done += f["size"]
         progress(done * 100 // total)
         await asyncio.sleep_ms(0)
+    with open(slot + "/files.json", "w") as out:    # あとで壊れていないか確かめるための一覧（署名つき）
+        json.dump({k: m[k] for k in ("version", "build", "notes", "files", "sign")}, out)
     with open(slot + "/ok", "w") as out:
         out.write(str(m["build"]))

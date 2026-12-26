@@ -10,6 +10,7 @@ from kernel import now, today
 class Main:
     title = "健康診断"
     about = "調子を調べて、直し方を出します"
+    can = ("servo", "wifi", "system")
 
     def __init__(self, a):
         self.a = a
@@ -33,7 +34,7 @@ class Main:
             add("電波", 0, "強いです（%d）" % r)
         else:
             add("電波", 1 if r > -78 else 2, "弱めです（%d）" % r, "Picoを金属や箱の奥から離すか、ルーターに近づけてください")
-        url = a.cfg.get("update_url")
+        url = a.opt("update_url")
         if url:
             try:
                 await updater.latest(url)
