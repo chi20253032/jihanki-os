@@ -89,6 +89,7 @@ class App:
         self.port = self.cfg.get("port", 80)
         self.wlan = network.WLAN(network.STA_IF)
         self.upd = {"state": "", "progress": 0, "found": None}
+        self.checking = {"on": False, "err": "", "n": 0}      # 裏でしている、更新の確認
         try:
             with open(slot + "/version.json") as f:
                 self.ver = json.load(f)
@@ -944,7 +945,7 @@ class App:
                     "uptime": self.k.uptime, "rssi": rssi, "ip": self.wlan.ifconfig()[0], "lan": self.lan, "temp": self.hw.temp(),
                     "slot": self.boot.slot, "note": self.boot.s["note"], "tasks": self.k.tasks, "clock": now()},
             "events": self.k.events[-30:], "alerts": self.alerts(), "boots": self.boots(), "notices": self.notices, "blocked": self.guard.list(), "blocks": self.guard.count,
-            "wifi": {"ssid": self.cfg.get("wifi_ssid", ""), "spare": (self.cfg.get("spare") or {}).get("ssid", ""), "now": self.wifi_state}, "version": self.ver, "update": self.upd,
+            "wifi": {"ssid": self.cfg.get("wifi_ssid", ""), "spare": (self.cfg.get("spare") or {}).get("ssid", ""), "now": self.wifi_state}, "version": self.ver, "update": self.upd, "check": self.checking,
             "x": self.apps.info(), "apps": self.apps.rows, "safe": self.safe, "older": self.older(), "core": self.hw.fast, "base": {"ok": self.base.ok, "n": self.base.number, "part": "AB"[self.base.part], "trial": self.base.trial, "note": self.base.s["note"]},
             "repo": self.cfg.get("repo", ""), "can_update": bool(self.cfg.get("update_url")),
         }
@@ -1200,14 +1201,38 @@ class App:
         return {"ok": True}
 
     async def update_check(self, req, uid):
+        """bg なら、すぐ返事をして裏で確かめる。GitHubを待つ間に、スマホとの通信が切れないように"""
         base = self.update_base()
+        if not req.body.get("bg"):
+            return await self.look_new(base)
+        c = self.checking
+        if not c["on"]:
+            c["on"], c["err"] = True, ""
+
+            async def go():
+                try:
+                    await self.look_new(base)
+                except ApiError as e:
+                    c["err"] = e.msg
+                except Exception as e:      # 何が起きても、理由を画面に出す
+                    c["err"] = "確認の途中で止まりました（%r）" % e
+                finally:
+                    if c["err"]:
+                        self.k.log("warn", "更新の確認: " + c["err"])
+                    c["on"] = False
+                    c["n"] += 1
+            asyncio.create_task(go())
+        return {"checking": True, "n": c["n"]}
+
+    async def look_new(self, base):
         try:
             m = await updater.latest(base)
             newer = updater.check(m, self.cfg["update_key"], self.ver["build"])
         except updater.UpdateError as e:
             raise ApiError(str(e))
         except (OSError, asyncio.TimeoutError, EOFError) as e:
-            raise ApiError("GitHubにつながりません（%r）" % e)
+            why = e.args[0] if e.args else 0
+            raise ApiError("GitHubにつながりません。%s（%r）" % ("住所を調べられませんでした。家のネットがつながっているか確かめてください" if why == -2 else "自販機のメモリが足りません。「本体」から再起動して、もう一度試してください" if isinstance(e, OSError) and (why in (0, 12, -32512) or isinstance(why, str)) else "少し待って、もう一度試してください", e))
         b = self.base.newer(m)
         self.upd["found"] = {"version": m["version"], "build": m["build"], "notes": m["notes"], "os": newer, "base": b["n"] if b else None} if newer or b else None
         return {"found": self.upd["found"]}
