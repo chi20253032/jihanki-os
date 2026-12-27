@@ -154,6 +154,7 @@ class Kernel:
         self.started = time.ticks_ms()
         self.ids = []
         self.uptime = 0
+        self.on_fail = None         # 仕事が何度も止まったとき、アプリごと入れ直す
 
     def log(self, level, msg):
         print("[%s] %s" % (level, msg))
@@ -200,4 +201,6 @@ class Kernel:
                 t["state"] = "再起動待ち"
                 self.log("error", "%sが止まりました: %r" % (name, e))
                 await asyncio.sleep(min(30, 2 ** min(5, t["restarts"])))
+                if t["restarts"] % 3 == 0 and self.on_fail and self.on_fail(name):
+                    return              # アプリごと新しく作り直した。この仕事はもう使わない
                 t["state"] = "動作中"

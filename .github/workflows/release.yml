@@ -19,6 +19,7 @@ jobs:
           gcc -w -O1 -fsanitize=address,undefined firmware/relay/test_engine.c -o /tmp/nt && /tmp/nt
           python3 tools/make_ui.py && git diff --exit-code src/www
           python3 tests/run.py
+          python3 tests/six.py
           python3 tests/base.py
           CUTS=30 python3 tests/move.py
       - name: 作って署名

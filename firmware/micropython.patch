@@ -1,3 +1,19 @@
+diff --git a/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.cmake b/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.cmake
+index 1d9b7fc..2825d58 100644
+--- a/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.cmake
++++ b/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.cmake
+@@ -8,10 +8,7 @@ set(PICO_BOARD "pico2_w")
+ set(MICROPY_PY_LWIP ON)
+ set(MICROPY_PY_NETWORK_CYW43 ON)
+ 
+-# Bluetooth
+-set(MICROPY_PY_BLUETOOTH ON)
+-set(MICROPY_BLUETOOTH_BTSTACK ON)
+-set(MICROPY_PY_BLUETOOTH_CYW43 ON)
++# Bluetoothは使わないので入れない (jihanki-os)
+ 
+ # Board specific version of the frozen manifest
+ set(MICROPY_FROZEN_MANIFEST ${MICROPY_BOARD_DIR}/manifest.py)
 diff --git a/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.h b/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.h
 index fe688c2..29d046d 100644
 --- a/ports/rp2/boards/RPI_PICO2_W/mpconfigboard.h

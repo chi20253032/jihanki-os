@@ -4,6 +4,11 @@ import gc
 import json
 import os
 
+try:
+    import jsend                # 土台5から。ファイルを読んで送るところをC言語で回す
+except ImportError:
+    jsend = None
+
 
 class ApiError(Exception):
     def __init__(self, msg, status=400):
@@ -15,6 +20,43 @@ class ApiError(Exception):
 HOST = "jihanki.lan"        # みんなが使うURLはこれ1つ
 REASON = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
           409: "Conflict", 426: "Upgrade Required", 428: "Precondition Required", 429: "Too Many Requests", 500: "Error", 503: "Busy"}
+
+
+class Send:
+    """返事の代わりにファイルをそのまま送る。APIの関数がこれを返す"""
+
+    def __init__(self, path, kind, tag):
+        self.path = path
+        self.kind = kind
+        self.tag = tag
+
+
+def ready(s):
+    """その通信に、また書けるようになるまで待つ"""
+    yield asyncio.core._io_queue.queue_write(s)
+
+
+async def pump(f, w):
+    """ファイルの中身を全部送る。土台5ではC言語、それより前や自己確認ではPython"""
+    if jsend and hasattr(w, "s"):
+        await w.drain()             # 先に見出しを送る
+        p = jsend.Pump(f, w.s)
+        while True:
+            n = p.go()
+            if n < 0:
+                return
+            if n:
+                await asyncio.sleep_ms(0)       # 順番をゆずる
+            else:
+                await asyncio.wait_for(ready(w.s), 20)
+    buf = bytearray(1460)
+    mv = memoryview(buf)
+    while True:
+        n = f.readinto(buf)
+        if not n:
+            return
+        w.write(mv[:n])
+        await w.drain()
 
 
 class Request:
@@ -193,7 +235,18 @@ class Server:
         except (ValueError, KeyError, TypeError, IndexError) as e:
             self.log("info", "入力エラー %s: %r" % (req.path, e))
             out, status = {"error": "入力がおかしいです"}, 400
+        if isinstance(out, Send):
+            return await self._send(req, w, out)
         await self._json(w, status, out, req.cookie, req.path == "/api/hello")
+
+    async def _send(self, req, w, x):
+        tag = '"%s"' % x.tag
+        if tag in req.headers.get("if-none-match", ""):
+            w.write(("HTTP/1.1 304 Not Modified\r\nETag: %s\r\nConnection: close\r\n\r\n" % tag).encode())
+            return await w.drain()
+        w.write(("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nCache-Control: private, no-cache\r\nETag: %s\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % (x.kind, tag, os.stat(x.path)[6])).encode())
+        with open(x.path, "rb") as f:
+            await pump(f, w)
 
     async def _json(self, w, status, obj, cookie=None, open_to_all=False):
         data = json.dumps(obj).encode()
@@ -219,12 +272,5 @@ class Server:
             return await w.drain()
         path = self.root + "/www/" + name + ".html.gz"
         w.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Encoding: gzip\r\nCache-Control: no-cache\r\n%sX-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % ("ETag: " + tag + "\r\n" if tag else "", os.stat(path)[6])).encode())
-        buf = bytearray(1460)
-        mv = memoryview(buf)
         with open(path, "rb") as f:
-            while True:
-                n = f.readinto(buf)
-                if not n:
-                    break
-                w.write(mv[:n])
-                await w.drain()
+            await pump(f, w)

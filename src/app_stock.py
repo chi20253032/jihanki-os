@@ -43,6 +43,7 @@ class Main:
             if lane["p"]:
                 lane["stock"] = lane.get("cap", 2)
                 lane["on"] = True
+                self.a.apps.event("refilled", k)
         self.a.st.save()
         return {"ok": True}
 

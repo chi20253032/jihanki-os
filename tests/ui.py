@@ -62,7 +62,7 @@ with sync_playwright() as pw:
     for i in ids:
         a.click('.app[data-a="%s"]' % i); a.wait_for_timeout(1500); words += a.inner_text("#page"); a.screenshot(path=SHOT / ("a_%s.png" % i), full_page=True); a.click("#back"); a.wait_for_selector(".app")
     a.click('.app[data-a="users"]'); a.wait_for_selector("[data-id]"); a.click("[data-id]"); a.wait_for_timeout(500); words += a.inner_text("#dlg")
-    old = [w for w in ("ポイント", "残高", "買", "売上", "返金", "有料", "値段", "無料") if w in words]; ok(not old and len(ids) >= 12, "管理のページが全部開き、お金の言葉が残っていない %s" % old); ok(not a.errs if hasattr(a, "errs") else True, "管理のページもエラーなし")
+    old = [w for w in ("ポイント", "残高", "買", "売上", "返金", "有料", "値段", "無料") if w in words.replace("買い物リスト", "")]; ok(not old and len(ids) >= 12, "管理のページが全部開き、お金の言葉が残っていない %s" % old); ok(not a.errs if hasattr(a, "errs") else True, "管理のページもエラーなし")
     a.click("#dlg [data-x]"); a.click("#back"); a.wait_for_selector("#ed"); a.wait_for_timeout(1500); a.click("#ed"); a.wait_for_timeout(600); a.evaluate("scrollTo(0,0)"); q = a.locator("#home .app"); f, t = q.nth(0).bounding_box(), q.nth(4).bounding_box()
     a.mouse.move(f["x"] + 30, f["y"] + 30); a.mouse.down(); a.mouse.move(t["x"] + 40, t["y"] + 40, steps=8); a.mouse.up(); a.click("#ed"); a.reload(); a.wait_for_selector("#hold"); a.click('nav button[data-v="admin"]'); a.wait_for_selector("#home")
     ok(a.evaluate("[...document.querySelectorAll('#home .app')].findIndex(b=>b.dataset.a==='%s')" % ids[0]) == 4, "ホームのアイコンを並べ替え、読み直しても残る")

@@ -20,7 +20,7 @@ import base
 from base import Base
 from drivers import Hardware
 from guard import Guard
-from kernel import BOOTS, Kernel, append, black_box, last_boot, note, now, quiet, reset, take, today
+from kernel import BOOTS, Kernel, append, black_box, last_boot, names, note, now, quiet, reset, take, today
 from store import Store, arms, load_config
 from web import HOST, ApiError, Server
 
@@ -68,7 +68,7 @@ class App:
         self.began = None               # 最後に動かした列と時刻
         self.hand = {}                  # 別のURLへ移るときの、1回だけの引き継ぎ券
         self.slot = slot
-        self.box = (black_box() or (0, []))[1]      # 前の起動の、最後のできごと
+        self.box_at, self.box = black_box() or (0, [])      # 前の起動で、していた仕事と最後のできごと
         self.st = Store()
         self.d = self.st.d
         self.hw = Hardware()
@@ -181,7 +181,7 @@ class App:
 
     def big_ok(self, req):
         uid = self.who(req)
-        return req.path == "/api/admin/restore" and uid and not req.guest and self.d["users"][uid]["admin"]
+        return req.path in ("/api/admin/restore", "/api/admin/photo") and uid and not req.guest and self.d["users"][uid]["admin"]
 
     def has_sudo(self, req):
         t = self.sudo.get(crypt.sha(req.session())[:32])
@@ -259,7 +259,7 @@ class App:
             raise ApiError("控えのファイルではないか、壊れています")
         for k in ("products", "lanes", "servos", "users", "next_id", "days"):
             self.d[k] = d[k]
-        for k in ("lane_days", "seed", "asks", "jams", "made", "plans", "looks", "events", "board"):
+        for k in ("lane_days", "seed", "asks", "jams", "made", "plans", "looks", "events", "board", "rules"):
             if k in d:
                 self.d[k] = d[k]
         arms(self.d)
@@ -270,6 +270,8 @@ class App:
         art = self.apps.on.get("look")
         if art and isinstance(b.get("art"), dict):
             art.put_all(b["art"])
+        if art:
+            art.tidy()
         self.d["sess"].clear()
         self.d["pending"] = None
         self.sudo.clear()
@@ -529,6 +531,7 @@ class App:
         self.net(uid)
         self.open_session(req, uid)
         self.k.log("info", "友達: %s" % u["name"])
+        self.apps.event("friend", uid)
         return {"me": self.me(uid), "net": self.guest.relay.ok}
 
     async def guest_admin(self, req, uid):
@@ -695,7 +698,7 @@ class App:
             if p:
                 p = dict(p)
                 p["price"] = 0
-            out.append({"i": i, "id": lane["p"], "p": p, "stock": lane["stock"], "on": lane["on"], "fall": lane.get("fall"),
+            out.append({"i": i, "id": lane["p"], "p": p, "stock": lane["stock"], "on": lane["on"], "cap": lane.get("cap", 2), "fall": lane.get("fall"),
                         "ok": self.sellable(i) and not (isg and not lane.get("guest", True))})
         return {"name": self.d["settings"]["name"], "nap": self.nap, "event": self.d["settings"]["event"], "look": self.part("look", "now"), "events": self.d["events"] if self.part("event", "info") else [], "msg": self.part("people", "last") if uid else None, "upd": self.upd["state"] == "work" and not self.lock.locked(), "theme": self.d["settings"]["theme"], "busy": self.busy or ("refill" if self.refill else ""), "going": self.going, "boot": self.boot_id, "lanes": out, "me": self.me(uid),
                 "version": self.ver["version"], "token": self.token, "reg": self.d["settings"]["reg_open"],
@@ -748,6 +751,9 @@ class App:
 
     def wlan_ok(self):
         return self.wlan.isconnected()
+
+    def hw_temp(self):
+        return self.hw.temp()
 
     def hw_blocked(self):
         return self.hw.blocked()
@@ -965,8 +971,10 @@ class App:
             pid = self.st.new_id()
         elif pid not in ps:
             raise ApiError("その商品はありません", 404)
-        elif ps[pid].get("art"):
-            p["art"] = ps[pid]["art"]
+        else:
+            for k in ("art", "photo"):
+                if ps[pid].get(k):
+                    p[k] = ps[pid][k]
         for i, lane in enumerate(self.d["lanes"]):
             if lane["p"] == pid and self.d["servos"][i // 2]["size"] != p["size"]:
                 raise ApiError("%d列目で使っているので、サイズを変えられません" % (i + 1), 409)
@@ -1137,6 +1145,7 @@ class App:
                 raise ApiError("そのアプリはありません", 404)
             if self.safe:
                 raise ApiError("セーフモードの間は変えられません", 409)
+            self.apps.forgive(b["app"])
             self.apps.set(b["app"], bool(b["on"]))
             s["apps_off"] = [r["id"] for r in self.apps.rows if not r["on"] and not r["error"]]
         self.st.save()
@@ -1573,7 +1582,7 @@ class App:
 
     async def main(self):
         if self.st.recovered:
-            self.k.log("warn", "保存データが壊れていたので、控えから戻しました")
+            self.k.log("warn", "保存データが壊れていたので、控えから戻しました" + ("。在庫は、控え帳を使って直前の記録に合わせました" if self.st.caught else ""))
         if self.d["pending"]:
             self.k.log("warn", "商品を出す途中で電源が切れたようです。管理画面で確認してください")
         self.k.spawn("見張り", self.t_beat)
@@ -1585,7 +1594,8 @@ class App:
             self.boot.save()
         self.k.log("error" if bad else "info", why)
         self.safe = self.safe_mode(bad)
-        self.apps = Apps(self, self.safe)
+        hung = names().get(str((self.box_at or 0))) if bad and "固まった" in why else None
+        self.apps = Apps(self, self.safe, hung)
         try:
             append(BOOTS, json.dumps({"t": now(), "m": why, "v": self.ver["version"], "bad": bad}), 4096)
         except OSError:

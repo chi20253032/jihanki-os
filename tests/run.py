@@ -97,7 +97,7 @@ class Pico:
         self.p = None
 
     def start(self):
-        self.p = subprocess.Popen(["micropython", "-X", "heapsize=460k", "main.py"], cwd=self.d, stdout=self.log, stderr=self.log,
+        self.p = subprocess.Popen([os.environ.get("MICROPYTHON", "micropython"), "-X", "heapsize=460k", "main.py"], cwd=self.d, stdout=self.log, stderr=self.log,
                                   env={**os.environ, "MICROPYPATH": ".frozen:" + str(self.d / "mock")})
 
     def boot(self):

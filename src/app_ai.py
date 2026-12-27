@@ -62,13 +62,19 @@ class Main:
         return {"GET /api/ai": (self.hello, 1), "GET /api/admin/ai": (self.think, 2), "POST /api/admin/ai_learn": (self.learn, 2)}
 
     async def hello(self, req, uid):
-        return {"ex": self.s["ex"], "pick": self.pick(uid)}
+        return {"ex": self.s["ex"], "say": self.s.get("say", []), "pick": self.pick(uid)}
 
     async def learn(self, req, uid):
         """「こう言ったら、これ」を覚える。同じ言葉は上書き"""
-        t, k = str(req.body["text"]).strip()[:40], req.body["k"]
+        t, k = str(req.body["text"]).strip()[:40], req.body.get("k")
         if not t or k is not None and (not isinstance(k, str) or not 0 < len(k) <= 12):
             raise ApiError("覚えられない形です")
+        if "say" in req.body:           # 「こう言ったら、こういう意味」。kではなく、別の言い方を覚える
+            v = " ".join(str(req.body["say"] or "").split())[:60]
+            say = [x for x in self.s.get("say", []) if x[0] != t]
+            self.s["say"] = (say + [[t, v]] if v else say)[-40:]
+            write(FILE, self.s)
+            return {"say": self.s["say"]}
         ex = [x for x in self.s["ex"] if x[0] != t]
         if k:
             ex.append([t, k])

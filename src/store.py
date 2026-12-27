@@ -4,6 +4,7 @@ import json
 import os
 
 FILE = "data/state.json"
+JOURNAL = "data/journal.log"        # 保存のたびに、在庫と「出している途中」だけを1行足す。控えから戻すとき、最後の1本まで追いつく
 
 DEFAULT = {
     "schema": 1,
@@ -37,10 +38,12 @@ DEFAULT = {
     "looks": [],            # 作った見た目
     "events": [],           # 作ったイベント
     "board": [],            # 伝言板
+    "rules": [],            # 自動化
     "asks": [],             # 入れてほしい商品のリクエスト
     "seed": 0,              # あとから足した商品を、もう入れたか
     "guest": {"day": "", "total": 0, "dev": {}},
     "pending": None,
+    "seq": 0,               # 保存した回数。控え帳のどこまで入っているか
 }
 
 
@@ -100,8 +103,50 @@ class Store:
         arms(self.d)
         seed(self.d)
         self.saves = 0
+        self.caught = self._catch_up() if self.recovered else 0
         if self.recovered:
             os.rename(self._tmp(), FILE)        # 控えは残したまま直す
+
+    @staticmethod
+    def _last():
+        """控え帳の、最後まで書けている行"""
+        x = None
+        try:
+            os.stat(JOURNAL)
+            with open(JOURNAL) as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                        if len(r) == 4 and len(r[1]) == 6 and all(len(v) == 3 for v in r[1]):
+                            x = r
+                    except (ValueError, TypeError):
+                        pass
+        except (OSError, UnicodeError):
+            pass
+        return x
+
+    def _catch_up(self):
+        """控えが古いとき、在庫などを控え帳の最後の行に合わせる。何回分か進めたかを返す"""
+        r = self._last()
+        if not r or r[0] <= self.d["seq"]:
+            return 0
+        n = r[0] - self.d["seq"]
+        for lane, v in zip(self.d["lanes"], r[1]):
+            if lane["p"] == v[0]:
+                lane["stock"], lane["on"] = v[1], v[2]
+        self.d["pending"] = r[2]
+        self.d["seq"] = r[0]
+        return n
+
+    def _note(self):
+        d = self.d
+        try:
+            if os.stat(JOURNAL)[6] > 6000:
+                os.remove(JOURNAL)
+        except OSError:
+            pass
+        with open(JOURNAL, "a") as f:
+            f.write(json.dumps([d["seq"], [[x["p"], x["stock"], x["on"]] for x in d["lanes"]], d["pending"], 0]) + "\n")
 
     @staticmethod
     def _read(path):
@@ -133,7 +178,12 @@ class Store:
         return FILE + ".tmp"
 
     def save(self):
+        self.d["seq"] += 1
         tmp = self._tmp()
+        try:
+            self._note()
+        except OSError:
+            pass
         try:
             os.rename(FILE, FILE + ".bak")      # 1つ前の状態を控えにする
         except OSError:

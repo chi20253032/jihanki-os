@@ -114,6 +114,33 @@ async def fetch(url, sink, limit, calm=None):
             pass
 
 
+async def post(url, obj):
+    """JSONを1つ送る。返事が200番台なら成功（お知らせに使う）"""
+    scheme, _, rest = url.partition("://")
+    host, _, path = rest.partition("/")
+    tls = scheme == "https"
+    host, _, port = host.partition(":")
+    port = int(port) if port else (443 if tls else 80)
+    data = json.dumps(obj).encode()
+    gc.collect()
+    r, w = await asyncio.wait_for(asyncio.open_connection(host, port, True, host) if tls else asyncio.open_connection(host, port), 25)
+    try:
+        w.write(("POST /%s HTTP/1.1\r\nHost: %s\r\nUser-Agent: jihanki-os\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (path, host, len(data))).encode() + data)
+        await asyncio.wait_for(w.drain(), 15)
+        line = (await asyncio.wait_for(r.readline(), 15)).split()
+        if len(line) < 2 or line[1][:1] != b"2":
+            raise UpdateError("相手の返事: %s" % (line[1].decode() if len(line) > 1 else "なし"))
+        for _ in range(20):             # 返事を最後まで受け取ってから切る
+            if not await asyncio.wait_for(r.read(512), 10):
+                break
+    finally:
+        w.close()
+        try:
+            await w.wait_closed()
+        except Exception:
+            pass
+
+
 async def latest(base):
     async def go():
         parts = []
