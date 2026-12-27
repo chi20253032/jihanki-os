@@ -227,11 +227,18 @@ class Server:
                 if tok != self.token:
                     raise ApiError("画面が古くなっています。読み直してください", 426)
                 req.body = json.loads(raw) if raw else {}
+                raw = buf = None            # 写真のような大きい中身を、二重に持たない
                 if not isinstance(req.body, dict):
                     raise ApiError("入力がおかしいです")
             out, status = await self.dispatch(req), 200
         except ApiError as e:
             out, status = {"error": e.msg}, e.status
+        except MemoryError:
+            raw = buf = None
+            req.body = None
+            gc.collect()
+            self.log("warn", "メモリが足りず、受け取れませんでした: " + req.path)
+            out, status = {"error": "いま混み合っています。少し待って、もう一度試してください"}, 503
         except (ValueError, KeyError, TypeError, IndexError) as e:
             self.log("info", "入力エラー %s: %r" % (req.path, e))
             out, status = {"error": "入力がおかしいです"}, 400

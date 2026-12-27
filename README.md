@@ -7,6 +7,8 @@ Raspberry Pi Pico 2 W / WH で動く、ペットボトル自販機のOS。
 - `firmware/` … ネット中継つきMicroPython。`sh firmware/build.sh`
 - `body/` … 本体に貼る「顔シート」（A4、100%で印刷）と、その絵を作るプログラム
 - `tests/run.py` … MicroPythonのPC版でOS全体を試す。`firmware/relay/` … 中継（`test_engine.c` と `test_glue.sh` が試験）
+- `relay/` … Claudeからコントローラーを操作するための中継所（Cloudflareの無料の範囲）。[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/chi20253032/jihanki-os/tree/main/relay)
+- `firmware/base/modjpad.c` … Switchのコントローラーになる部品。無線はBTstack（Raspberry Pi Pico W向けの許諾）を使う。`tests/pad.sh`、`tests/seven.py`、`tests/new4.py` が試験
 - `tests/ui.py`、`tests/gate.py` … 本物のブラウザで画面を操作する（要 playwright）
 
 `main` に置くとGitHub Actionsが試験し、署名して `release` ブランチに公開します。鍵は `UPDATE_KEY` に登録します。

@@ -81,7 +81,7 @@ function planOf(t,q){const z=t.normalize('NFKC').replace(/[一二三四五六七
 function aiNext(t,q){const z=AI.norm(t);if(/^(やっぱり?|やっぱ|さっきの|いまの|今の)?(を)?(もとに)?(戻して|もどして|元に戻して|取り消し|とりけし|なし|やめて|やめる|きゃんせる)/.test(z)&&ctx.undo){const u=ctx.undo,ut=ctx.ut;return doIt(ut,async()=>{await u();ctx.undo=null},'戻す')}
  if(q.lane!=null&&/^[^をに]{1,8}も(お願い|して|だよ|ね)?$/.test(z)&&AIA[ctx.k]&&['off','on','full','stock','when'].includes(ctx.k))return aiRun(ctx.k,q,t);if(q.l&&/も$|は$/.test(z)&&['stock','when'].includes(ctx.k))return aiRun(ctx.k,q,t);return null}
 /* 1つの文を読んで、返事を作る */
-async function aiOne(t){const q=aiParse(t);if(!q.l&&q.lane==null&&/それ|これ|あれ|同じ/.test(t)&&ctx.l)q.l=ctx.l;if(q.l)ctx.l=q.l;const L=aiAim(t,q),sure=k=>{L[0]={k,p:1};return k};let k=L[0].k;
+async function aiOne(t){const q=aiParse(t);const pq=await padSay(t);if(pq)return {r:pq,q};if(!q.l&&q.lane==null&&/それ|これ|あれ|同じ/.test(t)&&ctx.l)q.l=ctx.l;if(q.l)ctx.l=q.l;const L=aiAim(t,q),sure=k=>{L[0]={k,p:1};return k};let k=L[0].k;
  if(can()&&IFW.test(t)&&ruleOf(t,q))k=sure('rule');else if(can()&&planOf(t,q)&&/止め|動か|再起動|知らせ|再開|オン|オフ|出せ|停止/.test(t))k=sure('plan');else if(/伝言/.test(t)&&/書|はっ|貼|残|「/.test(t))k=sure('board');else if(can()&&/買い物リスト|買い出しリスト|買うもの|何を?買/.test(t))k=sure('buy');
  if(!q.l&&(k==='get'||L[0].p<.6)&&!AADM.includes(k)&&(/カフェイン|アレルギー/.test(t)||TAG.some(x=>x[1].test(t))))k=sure('find');
  const nx=await aiNext(t,q);if(nx)return {r:nx,q};if(L[0].p<.34)return {q,low:1,r:{t:'こういうことですか？',b:[...L.slice(0,3).filter(x=>!AADM.includes(x.k)||can()).map(x=>[AIN[x.k],async()=>{aiTeach(t,x.k);return aiRun(x.k,q,t)}]),...(can()?[['言葉で教える',()=>{teachDlg(t,b=>aiSay(b))}]]:[])]}};ctx.k=k;return {r:await aiRun(k,q,t),q}}

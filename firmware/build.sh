@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 w=/tmp/jihanki-mp
 if [ ! -d $w ]; then
   git clone -q --depth 1 -b v1.26.1 https://github.com/micropython/micropython.git $w
-  cd $w && make -C ports/rp2 BOARD=RPI_PICO2_W submodules && git apply "$here/micropython.patch"
+  cd $w && make -C ports/rp2 BOARD=RPI_PICO2_W submodules && git submodule update -q --init lib/btstack && git apply "$here/micropython.patch"
   (cd lib/cyw43-driver && git apply "$here/cyw43.patch")
   make -C mpy-cross -j2
 fi

@@ -233,6 +233,7 @@ class App:
         d["sess"] = {}
         d["pending"] = None
         art = self.apps.on.get("look")
+        d["macros"] = self.part("pad", "keep")
         return {"jihanki_backup": 1, "art": art.save_all() if art else {}, "version": self.ver["version"], "t": now(), "data": d}
 
     async def restore(self, req, uid):
@@ -267,6 +268,9 @@ class App:
             if k in d["settings"]:
                 self.d["settings"][k] = d["settings"][k]
         self.d["settings"]["free"] = self.d["settings"]["guest_net"] = True
+        x = self.apps.on.get("pad")
+        if x and d.get("macros"):
+            x.put_all(d["macros"])
         art = self.apps.on.get("look")
         if art and isinstance(b.get("art"), dict):
             art.put_all(b["art"])
@@ -345,7 +349,7 @@ class App:
             raise ApiError("管理者だけが使えます", 403)
         if req.guest and level == 2:
             raise ApiError("友達Wi-Fiからは管理画面を開けません", 403)
-        if level == 2 and req.method == "POST" and req.path not in ("/api/admin/sudo", "/api/admin/test", "/api/admin/fell", "/api/admin/make", "/api/admin/update_check", "/api/admin/notices") and not self.has_sudo(req):
+        if level == 2 and req.method == "POST" and req.path not in ("/api/admin/sudo", "/api/admin/test", "/api/admin/fell", "/api/admin/make", "/api/admin/update_check", "/api/admin/notices", "/api/admin/pad") and not self.has_sudo(req):
             raise ApiError("sudo", 428)         # 画面がパスワードを聞いて、もう一度送る
         return await fn(req, uid)
 
@@ -700,7 +704,7 @@ class App:
                 p["price"] = 0
             out.append({"i": i, "id": lane["p"], "p": p, "stock": lane["stock"], "on": lane["on"], "cap": lane.get("cap", 2), "fall": lane.get("fall"),
                         "ok": self.sellable(i) and not (isg and not lane.get("guest", True))})
-        return {"name": self.d["settings"]["name"], "nap": self.nap, "event": self.d["settings"]["event"], "look": self.part("look", "now"), "events": self.d["events"] if self.part("event", "info") else [], "msg": self.part("people", "last") if uid else None, "upd": self.upd["state"] == "work" and not self.lock.locked(), "theme": self.d["settings"]["theme"], "busy": self.busy or ("refill" if self.refill else ""), "going": self.going, "boot": self.boot_id, "lanes": out, "me": self.me(uid),
+        return {"pad": self.part("pad", "brief") if uid and self.d["users"][uid]["admin"] and not req.guest else None, "name": self.d["settings"]["name"], "nap": self.nap, "event": self.d["settings"]["event"], "look": self.part("look", "now"), "events": self.d["events"] if self.part("event", "info") else [], "msg": self.part("people", "last") if uid else None, "upd": self.upd["state"] == "work" and not self.lock.locked(), "theme": self.d["settings"]["theme"], "busy": self.busy or ("refill" if self.refill else ""), "going": self.going, "boot": self.boot_id, "lanes": out, "me": self.me(uid),
                 "version": self.ver["version"], "token": self.token, "reg": self.d["settings"]["reg_open"],
                 "stuck": self.stuck_lane(uid), "known": known, "guest": req.guest, "limit": self.d["settings"]["guest_limit"],
                 "first": not any(u["admin"] for u in self.d["users"].values())}

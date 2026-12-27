@@ -80,9 +80,9 @@ def photo(pid, tag=None):
     try:
         with OPEN.open(q) as f: return f.read(), f.headers["ETag"], f.headers["Content-Type"]
     except urllib.error.HTTPError as e: return e.code, None, None
-P = 24000; ok(all(up("1", IMG[i:i + P], i, i + P >= len(IMG))["_s"] == 200 for i in range(0, len(IMG), P)) and st()["lanes"][0]["p"]["photo"] == 1, "写真を3つに分けて送る"); x = photo("1"); ok(x[0] == IMG and x[2] == "image/webp" and photo("1", x[1])[0] == 304, "同じ写真が返り、2回目は送り直さない")
+P = 12000; ok(all(up("1", IMG[i:i + P], i, i + P >= len(IMG))["_s"] == 200 for i in range(0, len(IMG), P)) and st()["lanes"][0]["p"]["photo"] == 1, "写真を小さく分けて送る"); x = photo("1"); ok(x[0] == IMG and x[2] == "image/webp" and photo("1", x[1])[0] == 304, "同じ写真が返り、2回目は送り直さない")
 ok(up("1", IMG[:100], 500)["_s"] == 409 and up("1", b"<svg>" * 9, 0)["_s"] == 400 and up("99", IMG[:9], 0)["_s"] == 404 and up("../x", IMG[:9], 0)["_s"] == 404 and up("1", IMG[:900], 0, True, U)["_s"] == 403 and up("1", IMG[:P], 0, True, U)["_s"] == 400 and photo("1")[0] == IMG and photo("2")[0] == 404 and photo("../config")[0] == 404, "順番ちがい、写真でない物、場所のごまかし、一般の人を断り、前の写真は残る")
-[up("2", IMG[:P], i * P) for i in range(5)]; ok(up("2", IMG[:P], 5 * P)["_s"] == 409, "大きすぎる写真は断る")
+[up("2", IMG[:P], i * P) for i in range(10)]; ok(up("2", IMG[:P], 10 * P)["_s"] == 409, "大きすぎる写真は断る")
 q = adm()["products"]["1"]; call("POST", "/api/admin/product", {**{k: q[k] for k in ("name", "price", "size", "temp", "liquid", "label", "cap")}, "id": "1"}, A); ok(adm()["products"]["1"]["photo"] == 1, "商品を直しても写真は残る"); (d / "data/photo/77.img").write_bytes(b"x"); p.kill(); p.boot(); ok(os.listdir(d / "data/photo") == ["1.img"] and photo("1")[0] == IMG, "再起動しても写真は残り、いらないファイルは消える")
 call("POST", "/api/admin/photo", {"id": "1"}, A); ok(photo("1")[0] == 404 and "photo" not in st()["lanes"][0]["p"], "写真を外せる")
 # --- 送信

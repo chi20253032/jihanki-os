@@ -13,7 +13,7 @@ import sys
 from web import ApiError
 
 HUNG = "data/hung.json"          # 固まった回数。アプリの名前 → 回数
-LIST = ("stock", "make", "build", "unjam", "life", "stats", "ai", "plan", "rules", "look", "people", "event", "push", "backup", "repair", "night", "power", "check", "friends")
+LIST = ("stock", "make", "build", "unjam", "life", "stats", "ai", "plan", "rules", "look", "people", "event", "push", "backup", "repair", "night", "power", "check", "pad", "relay", "friends")
 NEED = {"hw": "servo", "wlan": "wifi", "cfg": "secret", "boot": "system", "base": "system", "guard": "system", "web": "system",
         "sudo": "system", "routes": "system", "leave": "system", "update_apply": "update", "put_back": "restore", "snapshot": "restore", "guest": "wifi"}
 NAMES = {"servo": "サーボ", "wifi": "Wi-Fi", "secret": "パスワードと鍵", "system": "起動と守り", "update": "更新", "restore": "控えと復元"}

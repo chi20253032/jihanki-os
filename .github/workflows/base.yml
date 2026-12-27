@@ -2,7 +2,7 @@ name: 土台を作って試す
 on:
   push:
     branches: [main]
-    paths: ["firmware/**", "!firmware/dist/**", "src/**", "tools/make_factory.py", "tests/base.py", "tests/move.py", "tests/six.py"]
+    paths: ["firmware/**", "!firmware/dist/**", "src/**", "tools/make_factory.py", "tests/base.py", "tests/move.py", "tests/six.py", "tests/seven.py", "tests/pad.sh", "relay/**"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,11 +22,15 @@ jobs:
           python3 tools/make_ui.py
           sh firmware/build.sh 899
           s=$(stat -c %s firmware/dist/base-899.bin); echo "大きさ $s"; test "$s" -lt 1040384
-      - name: C言語の送信を、本物のMicroPythonで試す
+      - name: 無線とコントローラーの芯を、にせのSwitchで試す
+        run: BT=/tmp/jihanki-mp/lib/btstack sh tests/pad.sh
+      - name: C言語の送信と、コントローラーと、Claudeの中継所を、本物のMicroPythonで試す
         run: |
           here=$PWD; cd /tmp/jihanki-mp/ports/unix
           make -j2 BUILD=build-jsend USER_C_MODULES=$here/firmware/unix MICROPY_PY_FFI=0 MICROPY_PY_BTREE=0 > /tmp/ux.log 2>&1 || { tail -30 /tmp/ux.log; exit 1; }
           cd $here; MICROPYTHON=/tmp/jihanki-mp/ports/unix/build-jsend/micropython python3 tests/six.py
+          mkdir -p /tmp/rl && (cd /tmp/rl && npm init -y > /dev/null && npm i --silent miniflare@4)
+          MICROPYTHON=/tmp/jihanki-mp/ports/unix/build-jsend/micropython RELAY=/tmp/rl python3 tests/seven.py
       - uses: actions/upload-artifact@v4
         with:
           name: base-899
