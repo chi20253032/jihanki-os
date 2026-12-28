@@ -48,13 +48,13 @@ function icons(grid){const on=[...grid].map(c=>c==='o'?1:0),L=[];for(let s=0;s<o
   if(n>=30&&x1-x0>=6&&x1-x0<=10&&y1-y0>=6&&y1-y0<=10)L.push([(x0+x1+1)/2,(y0+y1+1)/2])}return L}
 /* ---- 道選び。A*。止まった所は bad に覚えて、よけて通る */
 const COST={'.':1.15,':':1,'s':1.35,'=':1,'#':1,'o':8,'?':3,'|':99,'^':99,'h':99,'~':99,'*':99};
-function route(grid,bad,from,to,extra){const W=GW,N=GW*GH,cost=new Float32Array(N);
+function route(grid,bad,from,to,trod){const W=GW,N=GW*GH,cost=new Float32Array(N);
  for(let i=0;i<N;i++){let c=COST[grid[i]]||99;if(bad&&bad[i])c=99;cost[i]=c}
  for(const[cx,cy]of icons(grid))for(let y=Math.floor(cy-2.2);y<cy+.4;y++)for(let x=Math.floor(cx-3.6);x<cx+3.6;x++)if(x>=0&&y>=0&&x<W&&y<GH)cost[y*W+x]=99;      // 丸い印の下の、建物の本体
- for(const i of extra||[])cost[i]=1;
+ for(const k in trod||{}){const i=+k;if(!(bad&&bad[i])&&cost[i]<99||'^|?'.includes(grid[i])&&!(bad&&bad[i]))cost[i]=.75}      // 前に歩けた所を優先する
  const wall=new Float32Array(N);for(let i=0;i<N;i++)if(cost[i]>=99){const x=i%W;for(const d of[1,-1,W,-W]){const j=i+d;if(j>=0&&j<N&&Math.abs(j%W-x)<2)wall[j]=Math.max(wall[j],1.2)}}
  const id=p=>Math.max(0,Math.min(GH-1,Math.floor(p[1])))*W+Math.max(0,Math.min(W-1,Math.floor(p[0])));
- const s=id(from),e=id(to),tx=e%W,ty=e/W|0,h=i=>{const a=Math.abs(i%W-tx),b=Math.abs((i/W|0)-ty);return Math.max(a,b)+.414*Math.min(a,b)};
+ const s=id(from),e=id(to),tx=e%W,ty=e/W|0,h=i=>{const a=Math.abs(i%W-tx),b=Math.abs((i/W|0)-ty);return .75*(Math.max(a,b)+.414*Math.min(a,b))};
  const g=new Float32Array(N).fill(1e9),via=new Int32Array(N).fill(-1),done=new Uint8Array(N),H=[];
  const push=(i,f)=>{H.push([f,i]);let k=H.length-1;while(k){const p=k-1>>1;if(H[p][0]<=H[k][0])break;[H[p],H[k]]=[H[k],H[p]];k=p}};
  const pop=()=>{const r=H[0],l=H.pop();if(H.length){H[0]=l;let k=0;for(;;){let a=2*k+1;if(a>=H.length)break;if(a+1<H.length&&H[a+1][0]<H[a][0])a++;if(H[k][0]<=H[a][0])break;[H[k],H[a]]=[H[a],H[k]];k=a}}return r[1]};
@@ -62,7 +62,7 @@ function route(grid,bad,from,to,extra){const W=GW,N=GW*GH,cost=new Float32Array(
  while(H.length){const i=pop();if(done[i])continue;done[i]=1;if(h(i)<nd){nd=h(i);near0=i}if(i===e)break;const x=i%W,y=i/W|0;
   for(let dy=-1;dy<2;dy++)for(let dx=-1;dx<2;dx++){if(!dx&&!dy)continue;const X=x+dx,Y=y+dy;if(X<0||Y<0||X>=W||Y>=GH)continue;const j=Y*W+X;if(cost[j]>=99&&j!==e)continue;
    if(dx&&dy&&(cost[y*W+X]>=99||cost[Y*W+x]>=99))continue;const c=g[i]+(dx&&dy?1.414:1)*(j===e?1:cost[j]+wall[j]);if(c<g[j]){g[j]=c;via[j]=i;push(j,c+h(j))}}}
- const got=done[e]&&g[e]<1e9,p=[];for(let i=got?e:near0;i>=0;i=via[i])p.push([i%W+.5,(i/W|0)+.5]);p.reverse();
+ nd/=.75;const got=done[e]&&g[e]<1e9,p=[];for(let i=got?e:near0;i>=0;i=via[i])p.push([i%W+.5,(i/W|0)+.5]);p.reverse();
  return{ok:!!got,path:p,left:got?0:nd,cost}}
 /* まっすぐ歩ける所まで、先のマスを1つ選ぶ */
 function ahead(cost,path,pos){const end=path[path.length-1]||pos,inside=cost[Math.floor(pos[1])*GW+Math.floor(pos[0])]>5;const free=(x,y)=>{const i=Math.floor(y)*GW+Math.floor(x);return cost[i]<5||cost[i]<99&&(inside||Math.hypot(x-end[0],y-end[1])<4.5)};   // 建物の印の中は、行き先のそばだけ通る

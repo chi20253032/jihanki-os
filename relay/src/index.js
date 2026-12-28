@@ -7,7 +7,7 @@ import PAGE_HTML from './screen.html';
 import VISION from './vision.txt';
 import RULES from './rules.txt';
 
-const VER = '1.3.5';          // 変わったら、開いているページが自分で読み直す
+const VER = '1.3.7';          // 変わったら、開いているページが自分で読み直す
 const SCREEN = PAGE_HTML.replace('/*VISION*/', () => VISION).replace('__VER__', VER);
 
 const KEY = /^[0-9a-f]{48}$/, ROOM = /^[0-9a-f]{64}$/, EYE = /^[\w-]{24}$/;
@@ -124,7 +124,7 @@ async function smart(m, room, eye, key) {
       if (r.e || r.lost) { if (++lost > 12) { await stop(); return say({ ok: false, why: r.e || '地図が見えなくなりました', what: r.what }); } if (lost === 3) await stop(); await sleep(0.25); }
       else {
         lost = 0; const now = Date.now(), [x, y] = r.dir, on = go && now < go.end, last = r.d < 2.6;
-        if (now - mv.at > 1100) { stuck = busy > 700 && Math.hypot(r.pos[0] - mv.pos[0], r.pos[1] - mv.pos[1]) < 0.45; mv = { at: now, pos: r.pos }; busy = 0; }
+        if (now - mv.at > 850) { stuck = busy > 500 && Math.hypot(r.pos[0] - mv.pos[0], r.pos[1] - mv.pos[1]) < 0.45; mv = { at: now, pos: r.pos }; busy = 0; }
         const turn = !on || go.x * x + go.y * y < 0.97;
         if (!stuck && (turn || go.end - now < late * 1000 + 200)) {
           const k = last ? 70 : 100, t = last ? Math.max(0.07, Math.min(0.32, r.d / 6)) : Math.max(0.35, Math.min(1.6, r.len / 3.7 + 0.2));      // ゆっくり寄せるのは、着く直前だけ
