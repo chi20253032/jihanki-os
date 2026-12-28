@@ -1,0 +1,13 @@
+name: 中継所の道具
+description: miniflare と ws を /tmp/rl に入れる
+runs:
+  using: composite
+  steps:
+    - id: c
+      uses: actions/cache@v4
+      with:
+        path: /tmp/rl
+        key: relay-miniflare4-ws8-ubuntu24.04-1
+    - if: steps.c.outputs.cache-hit != 'true'
+      shell: bash
+      run: mkdir -p /tmp/rl && cd /tmp/rl && npm init -y > /dev/null && npm i --silent miniflare@4 ws@8

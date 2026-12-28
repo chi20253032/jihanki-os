@@ -1,0 +1,13 @@
+name: 自分で作ったMicroPython
+description: 送信とコントローラーの芯を入れたMicroPythonを /tmp/mp/micropython に置く。firmware/ が同じなら、前に作ったものを使う
+runs:
+  using: composite
+  steps:
+    - id: c
+      uses: actions/cache@v4
+      with:
+        path: /tmp/mp
+        key: mp-unix-ubuntu24.04-${{ hashFiles('firmware/**', '!firmware/dist/**', 'tests/mp_unix.sh') }}
+    - if: steps.c.outputs.cache-hit != 'true'
+      shell: bash
+      run: sh tests/mp_unix.sh /tmp/mp/micropython

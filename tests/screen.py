@@ -4,15 +4,15 @@ RELAY=miniflareとwsの入ったフォルダ python3 tests/screen.py"""
 import base64, hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, time, urllib.error, urllib.request
 from PIL import Image
 from playwright.sync_api import sync_playwright
-ROOT = pathlib.Path(__file__).resolve().parent.parent; R = os.environ["RELAY"]; B = "http://127.0.0.1:8477"; bad = 0
+ROOT = pathlib.Path(__file__).resolve().parent.parent; R = os.environ["RELAY"]; PORT = os.environ.get("RELAY_PORT", "8477"); B = "http://127.0.0.1:" + PORT; bad = 0
 def ok(x, n):
     global bad
     print("OK" if x else "NG", n, flush=True); bad += not x
 shutil.copy(ROOT / "tests/relay.mjs", R + "/relay.mjs")
-q = subprocess.Popen(["node", R + "/relay.mjs", "8477"], stdout=subprocess.PIPE, text=True, env={**os.environ, "RELAY_SRC": str(ROOT / "relay/src/index.js")}); assert "READY" in q.stdout.readline()
+q = subprocess.Popen(["node", R + "/relay.mjs", PORT], stdout=subprocess.PIPE, text=True, env={**os.environ, "RELAY_SRC": str(ROOT / "relay/src/index.js")}); assert "READY" in q.stdout.readline()
 KEY = "ab" * 24; ID = base64.urlsafe_b64encode(hashlib.sha256((KEY + ":screen").encode()).digest()).decode()[:24]
-(pathlib.Path(R) / "pico.mjs").write_text('''import W from 'ws';const w=new W('ws://127.0.0.1:8477/pico/%s',{headers:{'x-nonce':'0'.repeat(32)}});w.on('open',()=>console.log('UP'));
-w.on('message',m=>{const[,n,...b]=String(m).split(' ');if(m=='pong')return;const c=JSON.parse(b.join(' '));console.log(c.do);w.send(JSON.stringify({n:+n,r:c.do==='play'?{running:{sec:/long/.test(c.text)?60:1}}:{note:'マクロが終わりました',running:null,link:'つながっています'}}))});''' % hashlib.sha256(KEY.encode()).hexdigest())
+(pathlib.Path(R) / "pico.mjs").write_text('''import W from 'ws';const w=new W('ws://127.0.0.1:%s/pico/%s',{headers:{'x-nonce':'0'.repeat(32)}});w.on('open',()=>console.log('UP'));
+w.on('message',m=>{const[,n,...b]=String(m).split(' ');if(m=='pong')return;const c=JSON.parse(b.join(' '));console.log(c.do);w.send(JSON.stringify({n:+n,r:c.do==='play'?{running:{sec:/long/.test(c.text)?60:1}}:{note:'マクロが終わりました',running:null,link:'つながっています'}}))});''' % (PORT, hashlib.sha256(KEY.encode()).hexdigest()))
 def get(p, h={}):
     try:
         with urllib.request.urlopen(urllib.request.Request(B + p, headers=h)) as f: return f.status, f.read().decode(), dict(f.headers)
@@ -32,7 +32,7 @@ try:
     ok(get("/mcp/" + KEY)[0] == 405 and get("/mcp/" + KEY, {"accept": "text/event-stream"})[0] == 405 and get("/mcp/" + KEY, {"accept": "text/html"})[0] == 200, "Claude用のURLは、ブラウザで開いたときだけページになる")
     ok(get("/eye/" + ID)[0] == 426 and get("/eye/" + ID, {"upgrade": "websocket", "connection": "Upgrade", "sec-websocket-key": "x" * 22 + "==", "sec-websocket-version": "13", "origin": "https://evil.example"})[0] == 403 and get("/eye/x")[0] == 404, "別のサイトからは画面につなげない")
     b = get("/brave-start.bat")[1]; e = get("/brave-stop.bat")[1]
-    ok("msedge" not in (b + e).lower() and "chrome.exe" not in (b + e).lower() and b.count("brave.exe") == 3 and "https://127.0.0.1:8477/screen" in b and ID not in b and KEY not in b and "\r\n" in b and "\\\\" not in b, "設定ファイルはBraveだけを使い、合言葉は入っていない")
+    ok("msedge" not in (b + e).lower() and "chrome.exe" not in (b + e).lower() and b.count("brave.exe") == 3 and "https://127.0.0.1:%s/screen" % PORT in b and ID not in b and KEY not in b and "\r\n" in b and "\\\\" not in b, "設定ファイルはBraveだけを使い、合言葉は入っていない")
     r = call("look"); ok(r["isError"] and "届いていません" in r["content"][0]["text"], "ページが動いていないときは、そう伝える")
     with sync_playwright() as p:
         br = p.chromium.launch(args=["--use-fake-device-for-media-stream=device-count=1,fps=60", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"])

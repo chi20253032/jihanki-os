@@ -1,28 +1,145 @@
 name: 自販機の更新を公開
+# 全部の試験を同時に動かし、1つ残らず合格したときだけ、最後の sign が署名して配る。
+# このファイルの名前は変えない（版の番号 github.run_number が1に戻り、自販機が更新を受け取らなくなる）
 on:
   push:
     branches: [main]
-    paths: ["src/**", "VERSION", "NOTES", "firmware/dist/**"]
+    # ここは「試験する」場所。「配る」場所は plan の RELEASE_PATHS
+    paths: ["src/**", "VERSION", "NOTES", "main.py", "firmware/**", "ui/**", "tools/**", "relay/**", "tests/**", ".github/**"]
   workflow_dispatch:
+    inputs:
+      dry:
+        description: 試すだけ（署名も公開もしない）
+        type: boolean
+        default: true
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: release
 jobs:
-  release:
+  plan:
+    name: 配るかどうかを決める
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.p.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
-      - name: テスト
-        run: |
-          sudo apt-get update -q && sudo apt-get install -y -q micropython
-          gcc -w -O1 -fsanitize=address,undefined firmware/relay/test_engine.c -o /tmp/nt && /tmp/nt
-          python3 tools/make_ui.py && git diff --exit-code src/www
-          python3 tests/https.py
-          python3 tests/run.py
-          python3 tests/six.py
-          python3 tests/base.py
-          CUTS=30 python3 tests/move.py
+      - name: 試験のつなぎ忘れがないか
+        run: python3 tests/ci.py --check
+      - id: p
+        name: 配る物が変わったか
+        env:
+          RELEASE_PATHS: src VERSION NOTES firmware/dist
+          EVENT: ${{ github.event_name }}
+          DRY: ${{ inputs.dry }}
+          BEFORE: ${{ github.event.before }}
+        run: sh tests/publish.sh
+
+  quick:
+    name: 早い試験とメモリ
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/apt
+        with: { name: mp-1, packages: micropython }
+      - run: python3 tests/ci.py engine pages https move mem
+
+  os:
+    name: OS（${{ matrix.tests }}）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false        # 1つだめでも、ほかの結果も一度に見る
+      matrix:
+        include:
+          - tests: run-main
+          - tests: run-deep
+          - tests: run-update
+          - tests: six
+          - tests: base
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/apt
+        with: { name: mp-1, packages: micropython }
+      - run: python3 tests/ci.py ${{ matrix.tests }}
+
+  custom:
+    name: 自分で作ったMicroPythonで試す
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mp
+      - uses: ./.github/actions/relay
+      - run: python3 tests/ci.py six-custom seven-custom mem-custom
+
+  firmware:
+    name: 土台を作る（配布はしない）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/apt
+        with: { name: arm-1, packages: cmake gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib }
+      - id: src
+        name: MicroPythonのソースの控え
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/jihanki-mp
+          key: mp-src-ubuntu24.04-${{ hashFiles('firmware/**', '!firmware/dist/**') }}
+      - if: steps.src.outputs.cache-hit != 'true'
+        run: sh firmware/build.sh src
+      - if: steps.src.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4         # 作る前の、きれいなソースだけを残す
+        with:
+          path: /tmp/jihanki-mp
+          key: ${{ steps.src.outputs.cache-primary-key }}
+      - run: python3 tests/ci.py firmware pad
+      - uses: actions/upload-artifact@v4
+        with:
+          name: base-899
+          path: firmware/dist/base-899.bin
+
+  screen:
+    name: 画面（${{ matrix.tests }}）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tests: screen
+          - tests: new4
+          - tests: ui-1
+          - tests: ui-2
+          - tests: ui-3a
+          - tests: ui-3b
+          - tests: ui-4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/browser
+      - uses: ./.github/actions/relay
+        if: matrix.tests == 'screen'
+      - uses: ./.github/actions/mp
+        if: matrix.tests == 'new4'
+      - uses: ./.github/actions/apt
+        if: startsWith(matrix.tests, 'ui-')
+        with: { name: mp-1, packages: micropython }
+      - run: python3 tests/ci.py ${{ matrix.tests }}
+
+  sign:
+    name: 署名して公開
+    # needs に、試験の仕事を全部書く（書き忘れは tests/ci.py --check が見つける）。1つでも失敗、中止、とばしなら動かない
+    needs: [plan, quick, os, custom, firmware, screen]
+    if: ${{ success() && !contains(needs.*.result, 'skipped') && needs.plan.outputs.publish == 'yes' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
       - name: 作って署名
         env:
           UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
@@ -37,5 +154,36 @@ jobs:
           git init -q -b release
           git config user.name "jihanki-bot"
           git config user.email "jihanki-bot@users.noreply.github.com"
-          git add -A && git commit -q -m "build ${{ github.run_number }}"
+          git add -A && git commit -q -m "build ${{ github.run_number }} ${{ github.sha }}"      # 後ろの番号は、tests/publish.sh が配り忘れを見つけるのに使う
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" release
+          echo "## 📦 build ${{ github.run_number }} を公開しました" >> "$GITHUB_STEP_SUMMARY"
+
+  end:
+    name: まとめ
+    needs: [plan, quick, os, custom, firmware, screen, sign]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read
+    steps:
+      - name: 結果とかかった時間
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TRY: ${{ github.run_attempt }}
+          SIGN: ${{ needs.sign.result }}
+          PUBLISH: ${{ needs.plan.outputs.publish }}
+        run: |
+          s=$(( $(date +%s) - $(date -d "$(gh api "$RUN" --jq .run_started_at)" +%s) ))
+          case "$SIGN" in
+            success) r="📦 公開しました" ;;
+            skipped) if [ "$PUBLISH" = no ] && [ "$(gh api "$RUN/attempts/$TRY/jobs?per_page=100" --jq '[.jobs[]|select(.conclusion=="failure" or .conclusion=="cancelled")]|length')" = 0 ]; then r="✅ 全部合格（試すだけなので、公開していません）"; else r="❌ 合格していない試験があるので、公開していません"; fi ;;
+            *) r="❌ 公開できませんでした（$SIGN）" ;;
+          esac
+          {
+            echo "## $r"
+            echo "始まりから終わりまで **$((s / 60))分$((s % 60))秒**"
+            echo; echo "| 仕事 | 結果 | 秒 |"; echo "|---|---|--:|"
+            gh api "$RUN/attempts/$TRY/jobs?per_page=100" --jq '.jobs[]|select(.completed_at!=null)|"| \(.name) | \({"success":"✅","failure":"❌","skipped":"－","cancelled":"中止"}[.conclusion] // .conclusion) | \((.completed_at|fromdate)-(.started_at|fromdate)) |"'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

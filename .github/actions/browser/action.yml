@@ -1,0 +1,17 @@
+name: 画面の試験の道具
+description: playwright とブラウザ（控えがあれば、そこから）
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cache/ms-playwright
+          ~/.cache/pip
+        key: playwright-1.63.0-ubuntu24.04-1
+    - shell: bash
+      run: |
+        python3 -m venv ~/pw && ~/pw/bin/pip install -q playwright==1.63.0 pillow==13.0.0
+        ~/pw/bin/playwright install --only-shell chromium
+        ~/pw/bin/playwright install-deps chromium > /tmp/deps.log 2>&1 || { tail -20 /tmp/deps.log; exit 1; }
+        echo "$HOME/pw/bin" >> "$GITHUB_PATH"
