@@ -18,6 +18,7 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q micropython
           gcc -w -O1 -fsanitize=address,undefined firmware/relay/test_engine.c -o /tmp/nt && /tmp/nt
           python3 tools/make_ui.py && git diff --exit-code src/www
+          python3 tests/https.py
           python3 tests/run.py
           python3 tests/six.py
           python3 tests/base.py

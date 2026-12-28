@@ -12,6 +12,16 @@ class UpdateError(Exception):
     pass
 
 
+def can_tls():
+    """GitHubと話すための部品がそろっているか。無い土台は採用しない"""
+    try:
+        import ssl
+        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        return True
+    except (ImportError, AttributeError, OSError, ValueError):
+        return False
+
+
 OK_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-/"
 
 

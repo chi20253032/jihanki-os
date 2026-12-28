@@ -62,7 +62,7 @@ class Main:
         try:
             m = await updater.latest(url)
             newer = updater.check(m, a.opt("update_key"), a.ver["build"])
-        except (updater.UpdateError, OSError, asyncio.TimeoutError, EOFError) as e:
+        except Exception as e:
             a.k.log("info", "夜の更新: 今日は確認できませんでした（%r）" % e)
             return
         if newer and m["build"] in self.s["bad"] or not (newer or a.base.newer(m)):

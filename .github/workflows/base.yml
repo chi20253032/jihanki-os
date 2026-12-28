@@ -21,6 +21,7 @@ jobs:
         run: |
           python3 tools/make_ui.py
           sh firmware/build.sh 899
+          python3 tests/https.py firmware/dist/base-899.bin
           s=$(stat -c %s firmware/dist/base-899.bin); echo "大きさ $s"; test "$s" -lt 1040384
       - name: 無線とコントローラーの芯を、にせのSwitchで試す
         run: BT=/tmp/jihanki-mp/lib/btstack sh tests/pad.sh

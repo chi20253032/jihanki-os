@@ -1304,7 +1304,7 @@ class App:
                 self.k.log("info", "更新 %s を入れました。再起動します" % m["version"])
                 await self.leave("更新", 40)
                 reset("更新のため再起動しました")
-        except (updater.UpdateError, OSError, asyncio.TimeoutError, EOFError, KeyError, TypeError) as e:
+        except Exception as e:          # 何が起きても、理由を画面と記録に出す
             if self.guest.up:
                 self.guest.relay.start()
                 self.guest_rebind()
@@ -1543,6 +1543,8 @@ class App:
         self.boot.healthy()
         self.k.remember()
         if self.base.trial:         # 新しい土台は、Wi-Fiと画面が動いて初めて正式採用
+            if not updater.can_tls():       # これを採用すると、二度と更新できなくなる
+                self.base.back("新しい土台ではGitHubと話せないので、前の土台に戻します")
             for _ in range(self.cfg.get("base_health", 45)):
                 if self.wlan.isconnected() and await self.self_test():
                     self.base.healthy()

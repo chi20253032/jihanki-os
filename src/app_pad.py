@@ -68,7 +68,7 @@ class Main:
     # ===== 安全チェック。どこから来ても、必ずここを通る
     def gate(self, who):
         if not jpad:
-            raise ApiError("土台6に更新すると使えます", 409)
+            raise ApiError("新しい土台に更新すると使えます", 409)
         st = jpad.state()
         if st[0] == 2:
             raise ApiError("緊急停止中です。アプリで解除してください", 409)
@@ -173,7 +173,7 @@ class Main:
             self.emergency()
             return self.view()
         if not jpad:
-            raise ApiError("土台6に更新すると使えます", 409)
+            raise ApiError("新しい土台に更新すると使えます", 409)
         if k in ("release", "allow", "link", "again", "wired", "set", "auto", "macro", "macro_del") and not self.a.has_sudo(req):
             raise ApiError("sudo", 428)
         if k == "release":              # 解けるのは、ここだけ。戻る先は「待機」で、許可はもう一度押す
