@@ -227,15 +227,19 @@ class App:
     async def backup(self, req, uid):
         if not self.has_sudo(req):
             raise ApiError("sudo", 428)
-        return self.snapshot()
+        return self.snapshot(True)
 
-    def snapshot(self):
+    def snapshot(self, web=False):
         d = dict(self.d)
         d["sess"] = {}
         d["pending"] = None
         art = self.apps.on.get("look")
-        d["macros"] = self.part("pad", "keep")
-        return {"jihanki_backup": 1, "art": art.save_all() if art else {}, "version": self.ver["version"], "t": now(), "data": d}
+        if web:                 # 毎日の控えでは、マクロは別のファイルに書く
+            d["macros"] = self.part("pad", "keep")
+            left = len(self.apps.on["pad"].s["macros"]) - len(d["macros"]) if d["macros"] is not None else 0
+        else:
+            left = 0
+        return {"jihanki_backup": 1, "art": art.save_all() if art else {}, "version": self.ver["version"], "t": now(), "macros_left": left, "data": d}
 
     async def restore(self, req, uid):
         self.idle()
@@ -270,7 +274,7 @@ class App:
                 self.d["settings"][k] = d["settings"][k]
         self.d["settings"]["free"] = self.d["settings"]["guest_net"] = True
         x = self.apps.on.get("pad")
-        if x and d.get("macros"):
+        if x and isinstance(d.get("macros"), list) and d["macros"]:
             x.put_all(d["macros"])
         art = self.apps.on.get("look")
         if art and isinstance(b.get("art"), dict):

@@ -62,7 +62,7 @@ static void bt_event(uint8_t type, uint16_t ch, uint8_t *p, uint16_t n) {
 }
 static void bt_data(uint16_t cid, hid_report_type_t type, uint16_t id, int n, uint8_t *b) {
     (void)cid; (void)type;
-    if (id != 1 || n < 10) return;                  // 1だけが問い合わせ。ほかは振動なので使わない
+    if (id != 1 || n < 10) return;                  // 1だけが問い合わせ。振動は、手前の bt_front で受け取っている
     bt.qn = n > 50 ? 50 : n; memcpy(bt.q, b, bt.qn); bt.reply = true; bt.next = pad_ms();
 }
 // BTstackは長さが1バイトでもちがう問い合わせを捨てる。Switch 2が別の長さで聞いてきても返せるよう、先に自分で受け取る
@@ -70,6 +70,7 @@ static void bt_data(uint16_t cid, hid_report_type_t type, uint16_t id, int n, ui
 #undef l2cap_create_channel
 static btstack_packet_handler_t hid_ph;
 static void bt_front(uint8_t type, uint16_t ch, uint8_t *p, uint16_t n) {
+    if (type == L2CAP_DATA_PACKET && n >= 11 && p[0] == 0xa2 && (p[1] == 1 || p[1] == 0x10) && bt.cid) pad_rumble(&pad, p + 3, pad_ms());
     if (type == L2CAP_DATA_PACKET && n >= 12 && p[0] == 0xa2 && p[1] == 1 && bt.cid) { bt_data(0, HID_REPORT_TYPE_OUTPUT, 1, n - 2, p + 2); return; }
     hid_ph(type, ch, p, n);
 }
@@ -93,7 +94,7 @@ static void bt_setup(void) {                        // 電波を出す前に、�
     bt_hci_cb.callback = bt_event; hci_add_event_handler(&bt_hci_cb);
 }
 static void bt_tick(uint32_t now) {                 // 5ミリ秒ごと
-    pad_tick(&pad, now);
+    pad.track = bt.link == LINK_ON; pad_tick(&pad, now);
     if (bt.link == LINK_WAIT && bt.ready && bt.wait_until && pad_past(now, bt.wait_until)) { bt.wait_until = 0; gap_discoverable_control(0); }
     if (bt.cid && !bt.ask && pad_past(now, bt.next)) { bt.ask = true; bt.next = now + 15; hid_device_request_can_send_now_event(bt.cid); }
 }

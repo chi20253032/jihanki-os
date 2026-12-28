@@ -131,18 +131,37 @@ static mp_obj_t jp_play(mp_obj_t prog, mp_obj_t loops) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(jp_play_obj, jp_play);
 
-static mp_obj_t jp_state(void) {    // (許可, 理由, つながり, 無線の準備, 送った数, プレイヤー, ボタン, (スティック), 実行中, 手順, 残り回数, 刻み)
+static mp_obj_t jp_state(void) {    // (許可, 理由, つながり, 無線の準備, 送った数, プレイヤー, ボタン, (スティック), 実行中, 手順, 残り回数, 刻み, (くり返しの残り), 覚えた振動の数)
     HOST_TICK;
-    LOCK; pad_t p = pad; uint8_t l = bt.link; bool rdy = bt.ready; FREE;
+    static pad_t p; LOCK; p = pad; uint8_t l = bt.link; bool rdy = bt.ready; FREE;
     mp_obj_t s[4]; for (int i = 0; i < 4; i++) s[i] = MP_OBJ_NEW_SMALL_INT(p.out.s[i]);
-    mp_obj_t v[12] = { MP_OBJ_NEW_SMALL_INT(p.mode), MP_OBJ_NEW_SMALL_INT(p.why), MP_OBJ_NEW_SMALL_INT(l), mp_obj_new_bool(rdy), mp_obj_new_int_from_uint(p.sent), MP_OBJ_NEW_SMALL_INT(p.player),
-        MP_OBJ_NEW_SMALL_INT(p.out.btn), mp_obj_new_tuple(4, s), mp_obj_new_bool(p.run), mp_obj_new_int_from_uint(p.i), mp_obj_new_int_from_uint(p.loops), mp_obj_new_int_from_uint(beats) };
-    return mp_obj_new_tuple(12, v);
+    mp_obj_t w[PAD_NEST]; for (int i = 0; i < p.sp; i++) w[i] = mp_obj_new_int_from_uint(p.st[i].left);
+    mp_obj_t v[14] = { MP_OBJ_NEW_SMALL_INT(p.mode), MP_OBJ_NEW_SMALL_INT(p.why), MP_OBJ_NEW_SMALL_INT(l), mp_obj_new_bool(rdy), mp_obj_new_int_from_uint(p.sent), MP_OBJ_NEW_SMALL_INT(p.player),
+        MP_OBJ_NEW_SMALL_INT(p.out.btn), mp_obj_new_tuple(4, s), mp_obj_new_bool(p.run), mp_obj_new_int_from_uint(p.i), mp_obj_new_int_from_uint(p.loops), mp_obj_new_int_from_uint(beats), mp_obj_new_tuple(p.sp, w), mp_obj_new_int_from_uint(p.feels) };
+    return mp_obj_new_tuple(14, v);
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(jp_state_obj, jp_state);
 
+static mp_obj_t jp_felt(mp_obj_t from) {     // felt(n): n番目より後の振動 [(番号, 何ミリ秒前, 長さ, 強さ, 高い音, 低い音)]
+    uint32_t n = mp_obj_get_int(from); static pad_t p; LOCK; p = pad; uint32_t t = pad_ms(); FREE;
+    if (p.feels > PAD_FEELS && n < p.feels - PAD_FEELS) n = p.feels - PAD_FEELS;
+    mp_obj_t l = mp_obj_new_list(0, NULL);
+    for (; n < p.feels; n++) {
+        pad_feel_t *f = &p.feel[n % PAD_FEELS];
+        mp_obj_t v[6] = { mp_obj_new_int_from_uint(n + 1), mp_obj_new_int_from_uint(t - f->t), MP_OBJ_NEW_SMALL_INT(f->ms), MP_OBJ_NEW_SMALL_INT(f->lv), MP_OBJ_NEW_SMALL_INT(f->hf), MP_OBJ_NEW_SMALL_INT(f->lf) };
+        mp_obj_list_append(l, mp_obj_new_tuple(6, v));
+    }
+    return l;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(jp_felt_obj, jp_felt);
+static mp_obj_t jp_color(mp_obj_t c) {       // color(本体・ボタン・左・右の色を12バイトで)。次につないだときに、Switchが読む
+    mp_buffer_info_t b; mp_get_buffer_raise(c, &b, MP_BUFFER_READ); if (b.len != 12) mp_raise_ValueError(NULL);
+    LOCK; memcpy(pad.col, b.buf, 12); pad.colored = true; FREE; return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(jp_color_obj, jp_color);
+
 #define F(n) { MP_ROM_QSTR(MP_QSTR_##n), MP_ROM_PTR(&jp_##n##_obj) }
-static const mp_rom_map_elem_t tbl[] = { { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_jpad) }, F(begin), F(bt), F(link), F(key), F(allow), F(stop), F(reset), F(feed), F(halt), F(live), F(turbo), F(play), F(state) };
+static const mp_rom_map_elem_t tbl[] = { { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_jpad) }, F(begin), F(bt), F(link), F(key), F(allow), F(stop), F(reset), F(feed), F(halt), F(live), F(turbo), F(play), F(state), F(felt), F(color) };
 static MP_DEFINE_CONST_DICT(globals, tbl);
 const mp_obj_module_t mp_module_jpad = { .base = { &mp_type_module }, .globals = (mp_obj_dict_t *)&globals };
 MP_REGISTER_MODULE(MP_QSTR_jpad, mp_module_jpad);

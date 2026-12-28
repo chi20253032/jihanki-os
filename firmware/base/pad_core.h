@@ -6,11 +6,16 @@
 #include <string.h>
 
 enum { PAD_IDLE = 0, PAD_ALLOW = 1, PAD_ESTOP = 2 };
-enum { WHY_NONE = 0, WHY_LOST = 1, WHY_HUNG = 2, WHY_LINK = 3, WHY_DONE = 4, WHY_STOP = 5 };
+enum { WHY_NONE = 0, WHY_LOST = 1, WHY_HUNG = 2, WHY_LINK = 3, WHY_DONE = 4, WHY_STOP = 5, WHY_CALM = 6, WHY_FELT = 7 };
 #define PAD_STEP 9              // 1手順: 長さ2 ボタン3 スティック4（-100〜100）
+// 長さが0の手順は命令。種類は3バイト目: くり返し(回数2)、ここまで、振動が来ていなければ止める(強さ1 長さ2)、来ていたら止める
+enum { OP_REPEAT = 1, OP_END = 2, OP_NEED = 3, OP_AVOID = 4 };
+#define PAD_NEST 4
+#define PAD_FEELS 48            // 覚えておく振動の数
 #define PAD_MAX_HOLD 60000      // 同じ手順を続けてよい上限（ミリ秒）
 
 typedef struct { uint32_t btn; int8_t s[4]; } pad_in_t;
+typedef struct { uint32_t t; uint16_t ms; uint8_t lv, hf, lf; } pad_feel_t;     // 始まり、長さ、強さ(0〜100)、高い音と低い音の番号
 typedef struct {
     uint8_t mode, why;
     pad_in_t live, out;
@@ -21,6 +26,11 @@ typedef struct {
     // Switchへの返事
     uint8_t addr[6], player, vib; bool imu, vib_on;
     uint32_t sent;
+    // くり返しと、押しが必ず1回は送られるまで待つしくみ
+    struct { uint32_t i, left; } st[PAD_NEST]; uint8_t sp; bool fresh, held, track; uint32_t sent0, was;
+    // Switchから来た振動
+    pad_feel_t feel[PAD_FEELS]; uint32_t feels, feel_at, mark;
+    uint8_t col[12]; bool colored;
 } pad_t;
 
 static inline bool pad_past(uint32_t now, uint32_t t) { return (int32_t)(now - t) >= 0; }
@@ -42,32 +52,72 @@ static inline bool pad_live(pad_t *p, const pad_in_t *in, uint32_t now, uint32_t
 }
 static inline bool pad_play(pad_t *p, const uint8_t *prog, uint32_t len, uint32_t loops, uint32_t now) {
     if (p->mode != PAD_ALLOW || !len || len % PAD_STEP || !loops) return false;
+    uint32_t deep = 0; bool any = false;
     for (uint32_t k = 0; k < len; k += PAD_STEP) {
-        uint32_t ms = prog[k] | prog[k + 1] << 8;
-        if (!ms || ms > PAD_MAX_HOLD) return false;
+        const uint8_t *s = prog + k; uint32_t ms = s[0] | s[1] << 8;
+        if (ms) { any = true; if (ms > PAD_MAX_HOLD) return false; continue; }
+        if (s[2] == OP_REPEAT) { if (deep++ >= PAD_NEST || !(s[3] | s[4])) return false; }
+        else if (s[2] == OP_END) { if (!deep--) return false; }
+        else if (s[2] != OP_NEED && s[2] != OP_AVOID) return false;
     }
+    if (deep || !any) return false;
     pad_clear(p);
-    p->prog = prog; p->n = len / PAD_STEP; p->i = 0; p->loops = loops; p->t0 = now; p->run = true; p->why = WHY_NONE;
+    p->prog = prog; p->n = len / PAD_STEP; p->i = 0; p->loops = loops; p->t0 = p->mark = now; p->run = p->fresh = true; p->held = false; p->sp = 0; p->was = 0; p->why = WHY_NONE;
     return true;
+}
+// ---- 振動。4バイトの形は「高い音の高さと強さ、低い音の高さと強さ」。続いて来るものは1つにまとめる
+static inline uint8_t pad_level(const uint8_t *q, uint8_t *hf, uint8_t *lf) {
+    int h = (q[1] & 0xfe) / 2, l = q[3] < 0x40 ? 0 : (q[3] - 0x40) * 2 + (q[2] >> 7);
+    *hf = q[0] >> 2 | (q[1] & 1) << 6; *lf = q[2] & 127;
+    int v = h > l ? h : l; return v > 100 ? 100 : v;
+}
+static inline void pad_rumble(pad_t *p, const uint8_t *q, uint32_t now) {
+    uint8_t h[2], l[2], a = pad_level(q, h, l), b = pad_level(q + 4, h + 1, l + 1); int k = b > a; uint8_t v = k ? b : a;
+    if (!v) return;
+    pad_feel_t *f = &p->feel[(p->feels - 1) % PAD_FEELS];
+    if (!p->feels || now - p->feel_at > 60 || now - f->t > 60000) { f = &p->feel[p->feels++ % PAD_FEELS]; f->t = now; f->lv = 0; }
+    p->feel_at = now; f->ms = now - f->t + 15;
+    if (v > f->lv) { f->lv = v; f->hf = h[k]; f->lf = l[k]; }
+}
+static inline bool pad_felt(const pad_t *p, uint8_t lv, uint32_t ms) {      // 最後にボタンを押してから、この強さと長さの振動が来たか
+    for (uint32_t k = p->feels; k && p->feels - k < PAD_FEELS; k--) {
+        const pad_feel_t *f = &p->feel[(k - 1) % PAD_FEELS];
+        if ((int32_t)(f->t + f->ms - p->mark) <= 0) break;
+        if (f->lv >= lv && f->ms >= ms) return true;
+    }
+    return false;
+}
+static inline bool pad_next(pad_t *p) {         // 次の手順へ。全部終わったら false
+    p->fresh = true;
+    if (++p->i < p->n) return true;
+    p->i = 0; p->sp = 0;
+    if (--p->loops) return true;
+    uint8_t m = p->mode; pad_clear(p); p->mode = m; p->why = WHY_DONE;
+    return false;
 }
 // 5ミリ秒ごとに呼ぶ。いま出すべき入力を out に作る
 static inline void pad_tick(pad_t *p, uint32_t now) {
     if (p->mode != PAD_ALLOW) { memset(&p->out, 0, sizeof p->out); return; }
     if (pad_past(now, p->alive_until)) { pad_halt(p, WHY_HUNG); return; }
     if (p->run) {
-        for (int guard = 0; guard < 64; guard++) {
+        for (int guard = 0; guard < 128; guard++) {
             const uint8_t *s = p->prog + p->i * PAD_STEP;
             uint32_t ms = s[0] | s[1] << 8;
-            if ((int32_t)(now - p->t0) < (int32_t)ms) {
-                p->out.btn = s[2] | s[3] << 8 | s[4] << 16;
-                memcpy(p->out.s, s + 5, 4);
-                return;
+            if (!ms) {
+                if (s[2] == OP_REPEAT) { p->st[p->sp].i = p->i; p->st[p->sp++].left = s[3] | s[4] << 8; }
+                else if (s[2] == OP_END) { if (--p->st[p->sp - 1].left) p->i = p->st[p->sp - 1].i; else p->sp--; }
+                else if (pad_felt(p, s[3], s[4] | s[5] << 8) == (s[2] == OP_AVOID)) { uint8_t m = p->mode; pad_clear(p); p->mode = m; p->why = s[2] == OP_AVOID ? WHY_FELT : WHY_CALM; return; }
+                if (!pad_next(p)) return;
+                continue;
             }
-            p->t0 += ms;
-            if (++p->i >= p->n) {
-                p->i = 0;
-                if (--p->loops == 0) { uint8_t m = p->mode; pad_clear(p); p->mode = m; p->why = WHY_DONE; return; }
-            }
+            uint32_t btn = s[2] | s[3] << 8 | s[4] << 16;
+            if (p->fresh) { p->fresh = p->held = false; p->sent0 = p->sent; if (btn & ~p->was) p->mark = p->t0; p->was = btn; }
+            int32_t d = now - p->t0;
+            if (d >= (int32_t)ms && p->track && p->sent - p->sent0 < 2 && d < (int32_t)ms + 1000) p->held = true;     // 電波が混んで、まだ送れていない。押し抜けないように待つ
+            else if (d >= (int32_t)ms) { p->t0 = p->held ? now : p->t0 + ms; if (!pad_next(p)) return; continue; }
+            p->out.btn = btn;
+            memcpy(p->out.s, s + 5, 4);
+            return;
         }
         p->t0 = now;        // 大きく遅れたときは、まとめて進めず、いまから数え直す
         return;
@@ -119,7 +169,7 @@ static inline bool pad_reply(pad_t *p, const uint8_t *q, uint32_t len, uint8_t *
             if (len < 15) return false;
             uint32_t a = q[10] | q[11] << 8 | q[12] << 16 | (uint32_t)q[13] << 24; uint8_t n = q[14] > 29 ? 29 : q[14];
             r[13] = 0x90; memcpy(r + 15, q + 10, 4); r[19] = n;
-            for (int i = 0; i < n; i++) r[20 + i] = pad_spi(a + i);
+            for (int i = 0; i < n; i++) r[20 + i] = p->colored && a + i >= 0x6050 && a + i < 0x605c ? p->col[a + i - 0x6050] : pad_spi(a + i);
             break;
         }
         case 0x21: { static const uint8_t m[8] = { 1,0,0xff,0,8,0,0x1b,1 }; r[13] = 0xa0; memcpy(r + 15, m, 8); r[48] = 0xc8; break; }

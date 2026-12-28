@@ -105,6 +105,20 @@ int main(void) {
     int a = 0, l = 0; for (uint32_t k = 0; k < 4200; k += 5) { p.alive_until = k + 4000; pad_tick(&p, k); a += p.out.btn == 8; l += p.out.btn == 0x400000 && p.out.s[0] == 100; } ok(a == 20 && l == 800 && !p.run && p.mode == PAD_ALLOW && p.why == WHY_DONE && !p.out.btn, "マクロは長さどおりに2回くり返し、終わったら全部はなす");
     pad_play(&p, prog, 27, 9, 0); pad_estop(&p); pad_tick(&p, 10); ok(!p.out.btn && !p.run && !pad_allow(&p, true, 10) && !pad_allow(&p, false, 10) && p.mode == PAD_ESTOP, "緊急停止は、許可の命令では解けない");
     p.mode = PAD_IDLE; pad_allow(&p, true, 0); in.btn = 8; pad_live(&p, &in, 0, 2000); p.turbo = 8; p.half = 50; a = 0; bool was = false; for (uint32_t k = 0; k < 1000; k += 5) { pad_tick(&p, k); bool d = p.out.btn & 8; a += d && !was; was = d; } ok(a == 10, "連射は、1秒に10回");
+    {   // くり返しの命令、振動、押し抜け
+        const uint8_t q[] = { 0,0,1,3,0,0,0,0,0,  0,0,1,2,0,0,0,0,0,  20,0,8,0,0,0,0,0,0,  20,0,0,0,0,0,0,0,0,  0,0,2,0,0,0,0,0,0,  30,0,0,0,0,0,0,0,0,  0,0,2,0,0,0,0,0,0 };
+        pad_t g = { 0 }; pad_allow(&g, true, 0); ok(!pad_play(&g, q, 9, 1, 0) && !pad_play(&g, q + 36, 9, 1, 0) && !pad_play(&g, q, 63 - 9, 1, 0), "対にならないくり返しは断る"); ok(pad_play(&g, q, 63, 2, 0), "くり返しの中のくり返し");
+        int up = 0, len = 0; bool w = false; uint32_t k = 0; for (; k < 2000 && (k == 0 || g.run); k += 5) { g.alive_until = k + 4000; pad_tick(&g, k); bool d = g.out.btn == 8; up += d && !w; len += d; w = d; }
+        ok(up == 12 && len == 48 && k >= 660 && k <= 670 && g.why == WHY_DONE, "3回×2回×全体2回で12回押し、時間も合う");
+        const uint8_t n[] = { 50,0,8,0,0,0,0,0,0,  100,0,0,0,0,0,0,0,0,  0,0,3,30,40,0,0,0,0,  50,0,1,0,0,0,0,0,0 }, big[8] = { 0,0x79,0x40,0x40, 0,1,0x40,0x40 }, no[8] = { 0,1,0x40,0x40, 0,1,0x40,0x40 };
+        pad_play(&g, n, 36, 1, 5000); for (k = 5000; k < 5300 && g.run; k += 5) { g.alive_until = k + 4000; pad_tick(&g, k); pad_rumble(&g, no, k); } ok(!g.run && g.why == WHY_CALM && g.i == 2 && g.mode == PAD_ALLOW, "来るはずの振動が来なければ止まり、場所が分かる");
+        pad_play(&g, n, 36, 1, 6000); for (k = 6000; k < 6400 && g.run; k += 5) { g.alive_until = k + 4000; pad_tick(&g, k); if (k > 6060 && k < 6120 && k % 15 == 0) pad_rumble(&g, big, k); } ok(g.why == WHY_DONE && g.feels == 1 && g.feel[0].lv == 60, "振動が来れば進む。続いた振動は1つに数える");
+        uint8_t a4[18]; memcpy(a4, n + 9, 18); a4[11] = 4; pad_play(&g, a4, 18, 1, 7000); for (k = 7000; k < 7300 && g.run; k += 5) { g.alive_until = k + 4000; if (k == 7050 || k == 7065 || k == 7080 || k == 7095) pad_rumble(&g, big, k); pad_tick(&g, k); } ok(g.why == WHY_FELT, "来てはいけない振動で止まる");
+        g.feels = 0xffffffffu - 10; for (int z = 0; z < 60; z++) pad_rumble(&g, big, 9000 + z * 100); ok(g.feels == 49, "振動の数が一周しても壊れない");
+        const uint8_t o[] = { 50,0,8,0,0,0,0,0,0, 50,0,0,0,0,0,0,0,0 }; g = (pad_t){ 0 }; g.track = true; pad_allow(&g, true, 0); pad_play(&g, o, 18, 1, 0); len = 0; for (k = 0; k < 900 && g.run; k += 5) { g.alive_until = k + 4000; pad_tick(&g, k); if (g.out.btn) len++; if (k >= 400) g.sent += k % 15 == 0; }
+        ok(len >= 80 && len <= 87 && g.why == WHY_DONE, "電波が0.4秒止まっても、Aは抜けずに送ってから進む");
+        g.sent = 0; pad_play(&g, o, 18, 1, 0); for (k = 0; k < 5000 && g.run; k += 5) { g.alive_until = k + 4000; pad_tick(&g, k); } ok(!g.run && k < 2300, "送れないままでも、止まったきりにはならない");
+    }
     uint8_t r[49]; p.out.s[0] = 100; p.out.s[1] = -100; pad_std(&p, r, 0, false); ok((r[5] | (r[6] & 15) << 8) == 0xe00 && (r[6] >> 4 | r[7] << 4) == 0x200, "スティックの端の値");
     uint16_t c0 = pad_spi(0x6040) | (pad_spi(0x6041) & 15) << 8, m0 = pad_spi(0x603d) | (pad_spi(0x603e) & 15) << 8; ok(c0 == 0x800 && m0 == 0x600, "中の記録と、スティックの範囲が合っている");
 
@@ -126,6 +140,7 @@ int main(void) {
     q = report(); ok(q && q[4] == 0 && q[14] == 0x75, "何もしなければ、何も押していない"); pad_allow(&pad, true, T); in = (pad_in_t){ 8, { 0, 100, 0, 0 } }; pad_live(&pad, &in, T, 300); turn(30); q = report(); ok(q && q[4] == 8 && (q[8] >> 4 | q[9] << 4) == 0xe00, "Aと上が、Switchに届く");
     turn(400); q = report(); ok(q && q[4] == 0 && pad.mode == PAD_IDLE, "途絶えたら、はなしたことがSwitchに届く");
     uint32_t s0 = pad.sent; turn(1500); ok(pad.sent - s0 > 60 && pad.sent - s0 < 110, "1秒に50〜70回送る"); 
+    { uint8_t v[12] = { 0xa2, 0x10, 0, 0, 0x79, 0x40, 0x40, 0, 1, 0x40, 0x40 }; uint32_t f = pad.feels; acl(int_r, v, 11); turn(20); ok(pad.feels == f + 1, "振動の知らせを受け取る"); }
     pad_allow(&pad, true, T); pad_play(&pad, prog, 27, 100, T); turn(50); { uint8_t e[] = { HCI_EVENT_DISCONNECTION_COMPLETE, 4, 0, 0x0b, 0, 8 }; put(HCI_EVENT_PACKET, e, 6); } turn(100); ok(bt.link == LINK_WAIT && !pad.run && pad.mode == PAD_IDLE && pad.why == WHY_LINK, "切れたらマクロを止め、待機に戻る。勝手に再開しない");
     ah = at; key_sent = false; ok(hid_device_connect(bt.peer, &bt.cid) == 0, "前のSwitchへ、自分からつなぎに行ける"); turn(100); { uint8_t e[8] = { HCI_EVENT_LINK_KEY_REQUEST, 6 }; memcpy(e + 2, SWr, 6); put(HCI_EVENT_PACKET, e, 8); } turn(100); ok(key_sent, "覚えた鍵で、ペアリングなしでつなぐ");
     printf("\n無線とコントローラーの芯: 全部OK（%d項目）\n", N);

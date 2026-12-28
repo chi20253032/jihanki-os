@@ -325,7 +325,11 @@ class Server:
             await pump(f, w)
 
     async def _json(self, w, status, obj, cookie=None, open_to_all=False):
-        data = json.dumps(obj).encode()
+        gc.collect()
+        try:
+            data = json.dumps(obj).encode()
+        except MemoryError:         # 大きすぎて、ひと続きの場所が取れない。ファイルに書いてから、少しずつ送る
+            return await self._spill(w, status, obj)
         head = "HTTP/1.1 %d %s\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: %d\r\n" % (status, REASON.get(status, "OK"), len(data))
         if open_to_all:             # 別の名前で開いた画面が、同じ自販機かを確かめるため
             head += "Access-Control-Allow-Origin: *\r\n"
@@ -334,6 +338,18 @@ class Server:
         w.write((head + "\r\n").encode())
         w.write(data)
         await w.drain()
+
+    async def _spill(self, w, status, obj):
+        gc.collect()
+        p = "data/spill%d.json" % (id(w) & 0xffff)
+        try:
+            with open(p, "w") as f:
+                json.dump(obj, f)
+            w.write(("HTTP/1.1 %d %s\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % (status, REASON.get(status, "OK"), os.stat(p)[6])).encode())
+            with open(p, "rb") as f:
+                await pump(f, w)
+        finally:
+            os.remove(p)
 
     async def _page(self, req, w):
         if req.method != "GET" or not (self.catch or req.path in ("/", "/index.html") or req.guest and req.path == "/login"):

@@ -28,19 +28,25 @@ def frame(op, b):
     return h + m + bytes(out)
 
 
+class Bare:
+    """画面を通さない更新の頼み"""
+    body = {}
+
+
 class Main:
     title = "Claudeとつなぐ"
     about = "Claudeに頼んで、Switchを操作できるようにします（最初はオフ）"
-    can = ("secret",)
+    can = ("secret", "update")
 
     def __init__(self, a):
         self.a = a
-        self.s = read(FILE, {"on": False, "url": "", "key": ""})
+        self.s = read(FILE, {"on": False, "url": "", "key": "", "upd": True})     # upd=Claudeが更新を始めてよい
         self.up = False
         self.note = ""
         self.n = 0
         self.w = None           # 話している仕事
         self.cutting = False
+        self.renew = ""         # Claudeに頼まれた更新のようす
 
     def routes(self):
         return {"POST /api/admin/relay": (self.put, 2), "POST /api/admin/relay_key": (self.show, 2)}
@@ -58,6 +64,10 @@ class Main:
             s["url"] = p[0] + "//" + p[2]
         if b.get("new") or not s["key"]:
             s["key"] = crypt.token(24)
+        if "upd" in b:
+            s["upd"] = bool(b["upd"])
+            write(FILE, s)
+            return self.info()
         if "on" in b:
             s["on"] = bool(b["on"])
         if s["on"] and not s["url"]:
@@ -93,7 +103,7 @@ class Main:
         n = 0
         while True:
             a = self.a
-            if not self.s["on"] or not a.wlan_ok() or a.upd["state"] == "work":
+            if not self.s["on"] or not a.wlan_ok() or a.upd["state"] in ("work", "reboot") or self.renew == "確かめています":
                 await asyncio.sleep(2)
                 n = 0
                 continue
@@ -168,7 +178,7 @@ class Main:
             if n == 126:
                 h2 = await asyncio.wait_for(r.readexactly(2), 10)
                 n = h2[0] << 8 | h2[1]
-            if n > 24_000:
+            if n > 26_000:
                 raise OSError("届いた命令が大きすぎます")
             b = await asyncio.wait_for(r.readexactly(n), 15) if n else b""
             op = h[0] & 15
@@ -199,17 +209,60 @@ class Main:
             if t and abs(t - b["t"]) > OLD and b["do"] not in ("stop", "halt"):       # 止める命令だけは、遅れて届いても効かせる
                 raise ApiError("命令が届くのが遅すぎたので、動かしませんでした")
             self.n += 1
+            if b["do"] == "update":
+                return {"n": n, "r": self.update()}
             p = self.pad()
             if b["do"] in ("press", "play", "run"):
                 await p.ready()
-            return {"n": n, "r": p.order(b, "relay")}
+            o = p.order(b, "relay")
+            if b["do"] == "state":
+                o["update"] = self.renew or "まだ頼まれていません"
+            return {"n": n, "r": o}
         except ApiError as e:
             return {"n": n, "e": str(e)}
         except (KeyError, TypeError, ValueError, AttributeError):
             return {"n": n, "e": "命令の形がおかしいです"}
 
+    def update(self):
+        """更新を始める。入るのは、鍵の署名が合う新しい版だけ。HTTPSを2本つなぐとメモリが足りないので、確かめる間はここの通信を切る"""
+        a = self.a
+        if not self.s["upd"]:
+            raise ApiError("「Claudeからの更新」がオフです。アプリの「Claudeとつなぐ」でオンにできます", 409)
+        p = a.apps.on.get("pad")
+        if p and p.now:
+            raise ApiError("マクロが動いています。終わるか、止めてから更新してください", 409)
+        a.idle()
+        if a.refill or a.going or a.upd["state"] in ("work", "reboot"):
+            raise ApiError("補充中か、更新の途中です。終わってからもう一度頼んでください", 409)
+        if a.boot.is_trial or a.base.trial:
+            raise ApiError("新しい版の動作確認中です。5分ほど待ってください", 409)
+        base = a.update_base()
+
+        async def go():
+            await asyncio.sleep(2)          # 返事を送り終わってから
+            self.renew = "確かめています"
+            self.cut()
+            await asyncio.sleep(1)
+            gc.collect()
+            try:
+                x = (await a.look_new(base))["found"]
+                if not x:
+                    self.renew = "もう最新です（%s）" % a.ver["version"]
+                elif p and p.now:
+                    self.renew = "マクロが始まったので、更新をやめました"
+                else:
+                    a.k.log("info", "Claudeに頼まれて、%sに更新します" % x["version"])
+                    await a.update_apply(Bare(), None)
+                    self.renew = "%sに更新しています" % x["version"]
+            except ApiError as e:
+                self.renew = "更新できませんでした。" + str(e)
+            except Exception as e:
+                self.renew = "更新できませんでした（%r）" % e
+        asyncio.create_task(go())
+        return {"started": True, "now": a.ver["version"], "tell": "これから新しい版があるか確かめ、あれば入れて再起動する。数分つながらなくなる。5分ほど待ってから state を見て、version と update で結果を確かめる"}
+
     def stop(self):
         self.cut()
 
     def info(self):
-        return {"on": self.s["on"], "url": self.s["url"], "up": self.up, "note": self.note, "n": self.n}
+        return {"on": self.s["on"], "url": self.s["url"], "up": self.up, "note": self.note, "n": self.n, "upd": self.s["upd"]}

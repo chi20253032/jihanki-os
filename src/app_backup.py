@@ -35,9 +35,29 @@ class Main:
         with open(path + ".tmp", "w") as f:
             json.dump(self.a.snapshot(), f)
         os.rename(path + ".tmp", path)
+        self.macros(DIR + "/" + name + ".mac")
         self.last = name
         for d in [d for d in self.days() if d[0] != "9"][:-KEEP]:      # 「戻す直前」は数に入れない
             os.remove(DIR + "/" + d + ".json")
+            try:
+                os.remove(DIR + "/" + d + ".mac")
+            except OSError:
+                pass
+
+    def macros(self, path, back=False):
+        """コントローラーのマクロは、大きいので別のファイルに分ける"""
+        x = self.a.apps.on.get("pad")
+        if not x:
+            return
+        if back:
+            try:
+                os.stat(path)
+            except OSError:
+                return
+            x.undump(path)
+        else:
+            x.dump(path + ".tmp")
+            os.rename(path + ".tmp", path)
 
     async def run(self):
         await asyncio.sleep(self.a.opt("backup_wait", 90))
@@ -64,8 +84,17 @@ class Main:
                 b = json.load(f)
             except ValueError:
                 raise ApiError("その控えは壊れています。別の日を選んでください")
+        path = DIR + "/" + d + ".mac"
+        if d[0] == "9":                 # 「戻す直前」は、このあと書きかえるので、先によけておく
+            try:
+                os.rename(path, DIR + "/use.mac")
+            except OSError:
+                pass
+            path = DIR + "/use.mac"
         self.make_before()
         self.a.put_back(b)
+        b = None
+        self.macros(path, True)
         return {"ok": True}
 
     def make_before(self):
@@ -73,6 +102,7 @@ class Main:
         with open(DIR + "/before.tmp", "w") as f:
             json.dump(self.a.snapshot(), f)
         os.rename(DIR + "/before.tmp", DIR + "/9999-before.json")
+        self.macros(DIR + "/9999-before.mac")
 
     def info(self):
         d = [x for x in self.days() if x[0] == "2"]

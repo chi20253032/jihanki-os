@@ -3,10 +3,13 @@
 # 芯（C言語）の「許可」は、つながっている間ずっと出しておく。通信が切れたら、ボタンははなすが、操作はやめない
 import asyncio
 import binascii
+import gc
 import json
+import os
+import sys
 import time
 
-import pad_lang
+from pad_keys import BTN, SYSTEM, TOTAL
 from app_life import read, write
 from kernel import JST, now
 from web import ApiError
@@ -16,11 +19,16 @@ try:
 except ImportError:
     jpad = None             # 土台5より前。画面には「土台を更新」と出す
 
-FILE = "data/pad.json"
+OLD = "data/pad.json"       # 7.1まで。前の版に戻ったときのために、消さずに残す
+FILE = "data/pad2.json"     # 設定と、マクロの名前や時間だけ。中身は1個ずつ DIR に置き、使うときだけ読む
+DIR = "data/pad"
 KEY = "data/padkey.json"    # Switchとの鍵。控えにも画面にも出さない
-WHY = ("", "スマホの通信が切れたので、ボタンをはなしました", "OSが忙しくなりすぎたので、止めました", "Switchとの接続が切れたので、止めました", "マクロが終わりました", "緊急停止しました")
+WHY = ("", "スマホの通信が切れたので、ボタンをはなしました", "OSが忙しくなりすぎたので、止めました", "Switchとの接続が切れたので、止めました", "マクロが終わりました", "緊急停止しました", "来るはずの振動が来なかったので、止めました", "止める合図の振動が来たので、止めました")
 FROM = {"app": "アプリ", "ai": "自販機のAI", "relay": "Claude", "plan": "予約"}
-MACROS = 30
+MACROS = 60
+LINE = 30           # 続けて動かせる数
+LOOK = {"t": "jihanki", "c": ["#1a245c", "#ffffff", "#ff5f9e", "#ffd02f"], "size": 100, "pos": {}, "sw": True}
+PARTS = ("zl", "zr", "mid", "ls", "abxy", "dpad", "rs")
 HOLD = 2500         # スマホから何も来なくなっても、この時間（ミリ秒）は押したままにする。短い途切れでは、はなさない
 TRY = 120           # Switchとの接続が切れたとき、つなぎ直しを続ける秒数
 
@@ -38,6 +46,28 @@ def num(v, a, b, what):
     return v
 
 
+def lang(fn):
+    """マクロを読む部品は、使うときだけ読みこみ、終わったら片付ける。ふだんのメモリを空けておくため"""
+    m = __import__("pad_lang")
+    try:
+        return fn(m)
+    except m.Bad as e:
+        raise ApiError(str(e))
+    finally:
+        sys.modules.pop("pad_lang", None)
+
+
+def color(v):
+    v = str(v).lower()
+    if len(v) != 7 or v[0] != "#" or [c for c in v[1:] if c not in "0123456789abcdef"]:
+        raise ApiError("色がおかしいです")
+    return v
+
+
+def base_of():
+    return {"stop": False, "macros": [], "sens": [100, 100], "turbo": [], "half": 50, "home": False, "how": "bt", "again": False, "look": dict(LOOK)}
+
+
 class Main:
     title = "コントローラー"
     about = "Switchを操作します。緊急停止と、いまの様子もここで見られます"
@@ -45,10 +75,11 @@ class Main:
 
     def __init__(self, a):
         self.a = a
-        self.s = read(FILE, {"stop": False, "macros": [], "sens": [100, 100], "turbo": [], "half": 50, "home": False, "how": "bt",
-                             "auto": {"on": False, "from": "00:00", "to": "23:59", "max": 60, "again": False}, "used": ["", 0]})       # autoのagain以外とusedは、前の版に戻ったとき用
+        self.load()
         self.hist = []
-        self.now = None         # 動かしているマクロ [名前, 回数, 時間, だれ, 始めた時刻]
+        self.now = None         # 動かしているマクロ [名前, 回数, 時間, だれ, 始めた時刻, 手順ごとの行番号]
+        self.queue = []         # このあと続けて動かすマクロの番号
+        self.who = "app"
         self.note = ""
         self.last = (0, 0)
         self.wired = None
@@ -64,6 +95,7 @@ class Main:
         self.want = None        # 切れたとき、もう一度やり直すマクロ（「やり直す」をオンにしたときだけ）
         if jpad:
             jpad.begin()
+            self.paint()
             if self.s["stop"]:
                 jpad.stop()     # 緊急停止は、再起動しても続く
 
@@ -71,8 +103,64 @@ class Main:
     def log(self, who, what):
         self.hist = (self.hist + [{"t": now(), "w": FROM[who], "m": what[:60]}])[-50:]
 
+    # ===== 保存。マクロの中身は1個ずつのファイル。全部をまとめてメモリに置かない
+    def load(self):
+        for d in ("data", DIR):
+            try:
+                os.mkdir(d)
+            except OSError:
+                pass
+        try:
+            os.stat(FILE)
+            self.s = read(FILE, base_of())
+        except OSError:                 # 7.1までの形から移す。元のファイルはそのまま残す
+            o = read(OLD, {})
+            self.s = base_of()
+            for k in ("stop", "sens", "turbo", "half", "home", "how"):
+                if k in o:
+                    self.s[k] = o[k]
+            self.s["again"] = bool(o.get("auto", {}).get("again"))
+            for m in o.get("macros", ()):
+                self.put_text(m["id"], m["x"])
+                self.s["macros"].append({k: m[k] for k in ("id", "n", "ms", "by", "loops", "at")})
+            o = None
+            gc.collect()
+            self.save()
+        have = [m["id"] + ".txt" for m in self.s["macros"]]
+        for f in os.listdir(DIR):       # 書きかけや、消し残しを片付ける
+            if f not in have:
+                os.remove(DIR + "/" + f)
+
     def save(self):
         write(FILE, self.s)
+
+    def put_text(self, k, x):
+        p = DIR + "/" + k
+        with open(p + ".tmp", "w") as f:
+            f.write(x)
+        os.rename(p + ".tmp", p + ".txt")
+
+    def text(self, m):
+        try:
+            with open(DIR + "/" + m["id"] + ".txt") as f:
+                return f.read()
+        except OSError:
+            raise ApiError("マクロ「%s」の中身が読めません" % m["n"], 404)
+
+    def drop(self, L):
+        for m in L:
+            self.s["macros"].remove(m)
+            try:
+                os.remove(DIR + "/" + m["id"] + ".txt")
+            except OSError:
+                pass
+        self.save()
+
+    def paint(self):
+        """Switchの画面に出る色。次につないだときに変わる"""
+        if hasattr(jpad, "color"):
+            k = self.s["look"]
+            jpad.color(binascii.unhexlify("".join(c[1:] for c in (k["c"] if k["sw"] else LOOK["c"]))))
 
     # ===== 安全チェック。どこから来ても、必ずここを通る
     def gate(self, who):
@@ -82,7 +170,7 @@ class Main:
         if st[0] == 2:
             raise ApiError("緊急停止中です。アプリで解除してください", 409)
         if not self.open(st):
-            raise ApiError("Switchとつながっていません。Switchの電源を入れて、「前のSwitchにつなぐ」を押してください" if self.paired() else "まだSwitchとつないでいません", 409)
+            raise ApiError("Switchとつながっていません。Switchの電源を入れて、「最後につないだSwitchにつなぐ」を押してください" if self.paired() else "まだSwitchとつないでいません", 409)
 
     def open(self, st):
         """つながっていれば、いつでも操作できるようにしておく"""
@@ -118,28 +206,47 @@ class Main:
 
     def emergency(self, who="app"):
         if jpad:
+            self.where()
             jpad.stop()
         self.now = self.want = None
+        self.queue = []
         self.s["stop"] = True
         self.a.sudo.clear()     # 解除のときは、必ずパスワードを入れ直す
         self.save()
         self.log(who, "緊急停止")
         self.a.k.log("warn", "コントローラーを緊急停止しました（%s）" % FROM[who])
 
-    def play(self, name, body, t, loops, who):
+    def where(self, s=None):
+        """マクロが途中で止まった場所を、画面に残す"""
+        s = s or jpad.state()
+        if not self.now or s[1] == 4:
+            return
+        n, loops, ln = self.now[0], self.now[1], self.now[5]
+        i = min(s[9], len(ln) // 2 - 1) * 2
+        self.note = "「%s」%sの%d行目で止まりました" % (n, "%d回目" % (loops - s[10] + 1) if loops > 1 and 0 < s[10] <= loops else "", ln[i] | ln[i + 1] << 8)
+        if self.queue:
+            self.note += "。このあとの%d個は動かしていません" % len(self.queue)
+
+    def halt(self):
+        self.where()
+        jpad.halt()
+        self.now = self.want = None
+        self.queue = []
+        self.tune()
+
+    def play(self, name, prog, loops, who):
+        body, t, ln = prog
         self.gate(who)
-        if t * loops > pad_lang.TOTAL:
+        if t * loops > TOTAL:
             raise ApiError("全部で2時間までにしてください")
         if not jpad.play(body, loops):
             raise ApiError("始められませんでした", 409)
-        self.now = [name, loops, t * loops, who, time.ticks_ms()]
+        self.now = [name, loops, t * loops, who, time.ticks_ms(), ln]
+        self.note = ""
         self.log(who, name + (" %d回" % loops if loops > 1 else ""))
 
     def build(self, text):
-        try:
-            return pad_lang.build(str(text), self.s["home"])
-        except pad_lang.Bad as e:
-            raise ApiError(str(e))
+        return lang(lambda m: m.build(str(text), self.s["home"], hasattr(jpad, "felt")))
 
     def find(self, k):
         k = str(k or "")
@@ -157,15 +264,14 @@ class Main:
         t = "%s %s\n" % (keys, b.get("sec", .1))
         if n > 1:
             t += "wait %s" % max(.02, float(b.get("gap", .1)))
-        body, ms = self.build(t)
-        self.play("%s" % keys, body, ms, n, who)
+        self.play("%s" % keys, self.build(t), n, who)
 
     def macro_put(self, b, who):
         n = " ".join(str(b.get("n", "")).split())
         if not 1 <= len(n) <= 20:
             raise ApiError("名前は1〜20文字で入れてください")
         text = str(b.get("x", "")).strip()
-        body, t = self.build(text)
+        t = self.build(text)[1]
         L = self.s["macros"]
         x = next((m for m in L if m["id"] == b.get("id") or (who != "app" and m["n"] == n)), None)
         if x is None:
@@ -173,7 +279,8 @@ class Main:
                 raise ApiError("マクロは%d個までです" % MACROS)
             x = {"id": "p%d" % (max([int(m["id"][1:]) for m in L] or [0]) + 1), "at": None}
             L.append(x)
-        x.update({"n": n, "x": text, "ms": t, "by": FROM[who], "loops": num(b.get("loops", x.get("loops", 1)), 1, 1000, "回数")})
+        self.put_text(x["id"], text)
+        x.update({"n": n, "ms": t, "by": FROM[who], "loops": num(b.get("loops", x.get("loops", 1)), 1, 1000, "回数")})
         if who == "app" and "at" in b:         # 時刻の予約は、アプリからだけ
             x["at"] = clock(b["at"]) if b["at"] else None
         self.save()
@@ -197,8 +304,8 @@ class Main:
             return
         x = 0
         for v in keys:
-            x |= 1 << pad_lang.BTN[v]
-        if x & pad_lang.SYSTEM and not self.s["home"]:
+            x |= 1 << BTN[v]
+        if x & SYSTEM and not self.s["home"]:
             raise ApiError("HOMEと撮影ボタンは、設定で許すと使えます", 409)
         if self.keep_on and not self.wired and not self.s["stop"] and jpad.state()[2] != 3:
             self.call()
@@ -269,9 +376,11 @@ class Main:
             self.save()
             self.log("app", "緊急停止を解除")
         elif k == "halt":
-            jpad.halt()
-            self.now = self.want = None
-            self.tune()
+            self.halt()
+        elif k == "text":
+            return {"x": self.text(self.find(b["id"]))}
+        elif k == "felt":
+            return self.felt(b.get("from", 0))
         elif k == "live":               # 専用の通信が使えないときの、予備の道
             self.live_in(b)
             return {"ok": True}
@@ -281,15 +390,13 @@ class Main:
         elif k == "macro":
             self.macro_put(b, "app")
         elif k == "macro_del":
-            x = self.find(b["id"])
-            self.s["macros"].remove(x)
-            self.save()
+            self.drop([self.find(v) for v in (b["ids"] if "ids" in b else [b["id"]])])
         elif k == "try":
-            body, t = self.build(b["x"])
-            return {"steps": pad_lang.tell(body), "ms": t, "n": len(body) // 9}
+            body, t, _ = self.build(b["x"])
+            return lang(lambda m: {"steps": m.tell(body), "ms": t, "n": m.count(body)})
         elif k == "run":
             await self.ready()
-            self.run_macro(b["id"], b.get("loops"), "app")
+            self.run_many(b["ids"], "app") if "ids" in b else self.run_macro(b["id"], b.get("loops"), "app")
         elif k == "link":
             await self.radio()
             on = b.get("on", True)
@@ -314,13 +421,21 @@ class Main:
                 if len(self.s["sens"]) != 2:
                     raise ApiError("感度がおかしいです")
             if "turbo" in b:
-                self.s["turbo"] = [v for v in b["turbo"] if v in pad_lang.BTN and not 1 << pad_lang.BTN[v] & pad_lang.SYSTEM]
+                self.s["turbo"] = [v for v in b["turbo"] if v in BTN and not 1 << BTN[v] & SYSTEM]
             if "half" in b:
                 self.s["half"] = num(b["half"], 20, 1000, "連射の間")
             if "home" in b:
                 self.s["home"] = bool(b["home"])
             if "again" in b:
-                self.s["auto"]["again"] = bool(b["again"])
+                self.s["again"] = bool(b["again"])
+            if "look" in b:
+                x = b["look"]
+                pos = {k: [num(v, -40, 40, "ずらす量") for v in x["pos"][k]][:2] for k in PARTS if len(x.get("pos", {}).get(k, ())) == 2}
+                c = [color(v) for v in x["c"]]
+                if len(c) != 4:
+                    raise ApiError("色がおかしいです")
+                self.s["look"] = {"t": str(x["t"])[:12], "c": c, "size": num(x["size"], 80, 130, "大きさ"), "pos": pos, "sw": bool(x["sw"])}
+                self.paint()
             self.save()
             self.tune()
         else:
@@ -329,14 +444,41 @@ class Main:
 
     def run_macro(self, k, loops, who):
         m = self.find(k)
-        body, t = self.build(m["x"])
-        self.play(m["n"], body, t, num(loops or m["loops"], 1, 1000, "回数"), who)
-        self.want = (m["id"], loops or m["loops"], who) if self.s["auto"]["again"] else None
+        self.play(m["n"], self.build(self.text(m)), num(loops or m["loops"], 1, 1000, "回数"), who)
+        self.queue = []
+        self.want = (m["id"], loops or m["loops"], who) if self.s["again"] else None
+
+    def run_many(self, L, who):
+        """いくつかのマクロを、順番に続けて動かす。どれかが途中で止まったら、そこでやめる"""
+        if not isinstance(L, list) or not 1 <= len(L) <= LINE:
+            raise ApiError("続けて動かせるのは1〜%d個です" % LINE)
+        L = [self.find(v)["id"] for v in L]
+        self.run_macro(L[0], None, who)
+        self.want = None
+        self.queue = L[1:]
+        self.who = who
+
+    def follow(self):
+        q, w = self.queue, self.who
+        try:
+            self.run_macro(q[0], None, w)
+            self.want = None
+            self.queue = q[1:]
+        except ApiError as e:
+            self.queue = []
+            self.note = "続きを動かせませんでした。" + str(e)
+            self.log(w, self.note)
+
+    def felt(self, n):
+        """Switchから来た振動。[番号, 何ミリ秒前, 長さ(ミリ秒), 強さ(0〜100), 高い音, 低い音]"""
+        if not hasattr(jpad, "felt"):
+            raise ApiError("新しい土台に更新すると使えます", 409)
+        return {"n": jpad.state()[13], "rows": jpad.felt(num(n, 0, 1 << 30, "番号"))}
 
     def tune(self):
         v = 0
         for k in self.s["turbo"]:
-            v |= 1 << pad_lang.BTN[k]
+            v |= 1 << BTN[k]
         jpad.turbo(v, self.s["half"])
 
     # ===== つなぐ
@@ -375,8 +517,6 @@ class Main:
             if s[1] != self.last[1] or s[0] != self.last[0]:
                 if s[1] in (1, 2, 3) and s[1] != self.last[1] and not (s[1] == 3 and self.cut):
                     self.log("app", WHY[s[1]])
-                    if self.now:
-                        self.note = "「%s」の途中で止まりました" % self.now[0]
                 self.last = (s[0], s[1])
             if s[2] == 3:
                 if self.lost:
@@ -392,12 +532,20 @@ class Main:
                 else:
                     self.call()
             if self.now and not s[8]:
-                n, _, _, who, _ = self.now
+                n, who = self.now[0], self.now[3]
+                self.where(s)
+                self.now = None
+                self.tune()
                 if s[1] == 4:
                     self.log(who, "%s が終わりました" % n)
                     self.want = None
-                self.now = None
-                self.tune()
+                    if self.queue:
+                        self.follow()
+                else:
+                    if s[1] in (6, 7):
+                        self.log(who, WHY[s[1]])
+                        self.want = None
+                    self.queue = []
             if s[8] or s[2]:
                 self.a.used()           # 操作中は、おやすみに入らない
             k = jpad.key()
@@ -444,42 +592,72 @@ class Main:
             self.emergency(who)
         elif k == "halt":
             if jpad:
-                jpad.halt()
-            self.now = self.want = None
+                self.halt()
             self.log(who, "マクロをやめました")
         elif k == "press":
             self.press(b, who)
         elif k == "play":
-            body, t = self.build(b.get("text"))
-            self.play("その場の操作", body, t, num(b.get("times", 1), 1, 1000, "回数"), who)
+            self.play("その場の操作", self.build(b.get("text")), num(b.get("times", 1), 1, 1000, "回数"), who)
         elif k == "try":
-            body, t = self.build(b.get("text"))
-            return {"steps": pad_lang.tell(body, 30), "seconds": t / 1000}
+            body, t, _ = self.build(b.get("text"))
+            return {"steps": lang(lambda m: m.tell(body, 30)), "seconds": t / 1000}
         elif k == "save":
             x = self.macro_put({"n": b.get("name"), "x": b.get("text"), "loops": b.get("times", 1)}, who)
             return {"saved": x["n"], "seconds": x["ms"] / 1000}
         elif k == "run":
-            self.run_macro(b.get("name"), b.get("times"), who)
+            self.run_many(b["names"], who) if b.get("names") else self.run_macro(b.get("name"), b.get("times"), who)
         elif k == "macros":
-            return {"macros": [{"name": m["n"], "seconds": m["ms"] / 1000, "text": m["x"]} for m in self.s["macros"]]}
+            return {"macros": [{"name": m["n"], "seconds": m["ms"] / 1000, "by": m["by"]} for m in self.s["macros"]]}
+        elif k == "read":
+            return {"name": b.get("name"), "text": self.text(self.find(b.get("name")))}
+        elif k == "delete":
+            L = [self.find(v) for v in b["names"]]
+            self.drop(L)
+            self.log(who, "マクロを%d個消しました" % len(L))
+            return {"deleted": [m["n"] for m in L], "left": len(self.s["macros"])}
+        elif k == "felt":
+            return self.felt(b.get("from", 0))
         else:
             raise ApiError("その操作はありません", 404)
         v = self.view()
-        return {"mode": v["mode"], "link": v["link"], "running": v["run"], "note": v["why"], "history": ["%s: %s" % (h["w"], h["m"]) for h in self.hist[-8:]]}
+        return {"mode": v["mode"], "link": v["link"], "running": v["run"], "next": v["next"], "note": v["note"] or v["why"], "version": self.a.ver["version"], "history": ["%s: %s" % (h["w"], h["m"]) for h in self.hist[-8:]]}
 
     def keep(self):
-        """控えに入れる分。Switchとの鍵は入れない"""
-        return self.s["macros"]
+        """スマホに取る控えに入れる分。Switchとの鍵は入れない。戻せる大きさに収まる分だけ"""
+        out = []
+        n = 30_000
+        for m in self.s["macros"]:
+            n -= os.stat(DIR + "/" + m["id"] + ".txt")[6]
+            if n < 0:
+                break
+            out.append(dict(m, x=self.text(m)))
+        return out
+
+    def dump(self, path):
+        """毎日の控え。1行に1個ずつ書くので、たくさんあってもメモリを使わない"""
+        with open(path, "w") as f:
+            for m in self.s["macros"]:
+                json.dump(dict(m, x=self.text(m)), f)
+                f.write("\n")
+
+    def undump(self, path):
+        with open(path) as f:
+            self.put_all(f)
 
     def put_all(self, L):
-        out = []
-        for m in L[:MACROS] if isinstance(L, list) else []:
+        self.drop(list(self.s["macros"]))
+        for m in L:
+            if len(self.s["macros"]) >= MACROS:
+                break
             try:
+                if isinstance(m, str):
+                    m = json.loads(m)
                 n, x, k = str(m["n"])[:20], str(m["x"]), int(m["loops"])
-                out.append({"id": "p%d" % (len(out) + 1), "n": n, "x": x, "ms": pad_lang.build(x, True)[1], "by": str(m["by"])[:10], "loops": max(1, min(1000, k)), "at": clock(m["at"]) if m["at"] else None})
+                o = {"id": "p%d" % (len(self.s["macros"]) + 1), "n": n, "ms": lang(lambda q: q.build(x, True, hasattr(jpad, "felt")))[1], "by": str(m["by"])[:10], "loops": max(1, min(1000, k)), "at": clock(m["at"]) if m["at"] else None}
+                self.put_text(o["id"], x)
+                self.s["macros"].append(o)
             except (KeyError, TypeError, ValueError, ApiError):
                 pass
-        self.s["macros"] = out
         self.save()
 
     def brief(self):
@@ -491,7 +669,8 @@ class Main:
 
     def view(self):
         s = self.s
-        o = {"base": bool(jpad), "stop": s["stop"], "macros": s["macros"], "sens": s["sens"], "turbo": s["turbo"], "half": s["half"], "home": s["home"], "again": s["auto"]["again"], "hist": self.hist[-30:], "note": self.note}
+        o = {"base": bool(jpad), "stop": s["stop"], "macros": s["macros"], "sens": s["sens"], "turbo": s["turbo"], "half": s["half"], "home": s["home"], "again": s["again"], "look": s["look"], "max": MACROS, "feel": hasattr(jpad, "felt"), "hist": self.hist[-30:], "note": self.note,
+             "next": [m["n"] for v in self.queue for m in s["macros"] if m["id"] == v]}
         if not jpad:
             o.update({"mode": "緊急停止" if s["stop"] else "つないでいません", "m": 2 if s["stop"] else 0, "link": "使えません", "l": 0, "why": "", "run": None, "b": [], "s": (0, 0, 0, 0), "wired": False, "paired": False, "sent": 0, "player": 0})
             return o
@@ -502,7 +681,7 @@ class Main:
             run = {"n": self.now[0], "left": x[10], "loops": self.now[1], "sec": max(0, (self.now[2] - time.ticks_diff(time.ticks_ms(), self.now[4])) // 1000)}
         w = self.wired
         o.update({"m": x[0], "mode": ("つないでいません", "操作できます", "緊急停止")[x[0]], "l": 3 if w and w.up else x[2], "link": ("有線でつながっています" if w.up else "ケーブルを待っています") if w else ("つないでいません", "Switchを待っています", "つないでいます", "つながっています")[x[2]],
-                  "why": WHY[x[1]], "run": run, "b": [k for k, n in pad_lang.BTN.items() if x[6] >> n & 1], "s": x[7], "wired": bool(w), "paired": self.paired(), "sent": w.n if w else x[4], "player": x[5]})
+                  "why": WHY[x[1]], "run": run, "b": [k for k, n in BTN.items() if x[6] >> n & 1], "s": x[7], "wired": bool(w), "paired": self.paired(), "sent": w.n if w else x[4], "player": x[5]})
         return o
 
     def stop(self):

@@ -1,6 +1,7 @@
 // 無線の部品の代わり。link(1)のあと0.3秒で「つながった」ことにする。環境変数や実物には関係しない
 #pragma once
 #include <time.h>
+#include <unistd.h>
 #include "pad_core.h"
 enum { LINK_OFF, LINK_WAIT, LINK_TRY, LINK_ON };
 static pad_t pad;
@@ -13,11 +14,11 @@ static void host_tick(void) {
     if (!host_at) host_at = now;
     if (now - host_at > 20000) host_at = now - 20000;
     for (; (int32_t)(now - host_at) >= 5; host_at += 5) {
-        beats++; pad_tick(&pad, host_at);
+        beats++; pad.track = bt.link == LINK_ON; pad_tick(&pad, host_at);
         if ((bt.link == LINK_WAIT || bt.link == LINK_TRY) && bt.wait_until && pad_past(host_at, host_on)) { bt.link = LINK_ON; bt.has_key = true; bt.wait_until = 0; }
         if (bt.link == LINK_ON) pad.sent++;
     }
-    struct timespec z; (void)z;
+    if (access("RUMBLE", 0) == 0) { static const uint8_t q[8] = { 0, 0x79, 0x40, 0x50, 0, 1, 0x40, 0x40 }; unlink("RUMBLE"); for (int k = 0; k < 10; k++) pad_rumble(&pad, q, now - 150 + k * 15); }
     if (bt.link == LINK_ON && access("SWITCH_OFF", 0) == 0) { bt.link = LINK_WAIT; if (pad.mode == PAD_ALLOW) pad_halt(&pad, WHY_LINK); }
 }
 #define LOCK host_tick()
