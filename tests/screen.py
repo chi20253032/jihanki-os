@@ -12,7 +12,7 @@ shutil.copy(ROOT / "tests/relay.mjs", R + "/relay.mjs")
 q = subprocess.Popen(["node", R + "/relay.mjs", "8477"], stdout=subprocess.PIPE, text=True, env={**os.environ, "RELAY_SRC": str(ROOT / "relay/src/index.js")}); assert "READY" in q.stdout.readline()
 KEY = "ab" * 24; ID = base64.urlsafe_b64encode(hashlib.sha256((KEY + ":screen").encode()).digest()).decode()[:24]
 (pathlib.Path(R) / "pico.mjs").write_text('''import W from 'ws';const w=new W('ws://127.0.0.1:8477/pico/%s',{headers:{'x-nonce':'0'.repeat(32)}});w.on('open',()=>console.log('UP'));
-w.on('message',m=>{const[,n,...b]=String(m).split(' ');if(m=='pong')return;const c=JSON.parse(b.join(' '));console.log(c.do);w.send(JSON.stringify({n:+n,r:c.do==='try'?{steps:[],seconds:/long/.test(c.text)?60:.4}:{note:'マクロが終わりました',running:null,link:'つながっています'}}))});''' % hashlib.sha256(KEY.encode()).hexdigest())
+w.on('message',m=>{const[,n,...b]=String(m).split(' ');if(m=='pong')return;const c=JSON.parse(b.join(' '));console.log(c.do);w.send(JSON.stringify({n:+n,r:c.do==='play'?{running:{sec:/long/.test(c.text)?60:1}}:{note:'マクロが終わりました',running:null,link:'つながっています'}}))});''' % hashlib.sha256(KEY.encode()).hexdigest())
 def get(p, h={}):
     try:
         with urllib.request.urlopen(urllib.request.Request(B + p, headers=h)) as f: return f.status, f.read().decode(), dict(f.headers)
@@ -48,8 +48,8 @@ try:
         i = img(call("look", area=[50, 50, 75, 75])); ok(len(i) == 1 and i[0].size[0] >= 960 and call("look", area=[50, 50, 40, 60])["isError"], "一部だけを大きく見られる")
         r = call("play_look", text="A 0.1"); ok("つながっていません" in r["content"][0]["text"], "自販機が無いときは動かさない")
         pi = subprocess.Popen(["node", R + "/pico.mjs"], stdout=subprocess.PIPE, text=True); assert "UP" in pi.stdout.readline(); time.sleep(.5)
-        r = call("play_look", text="A 0.1", wait=0); ok(len(img(r)) == 1 and "終わりました" in r["content"][-1]["text"], "押して、終わったあとの画面が1回で届く"); L = [pi.stdout.readline().strip() for _ in range(3)]
-        r = call("play_look", text="long"); L.append(pi.stdout.readline().strip()); ok(r["isError"] and L == ["try", "play", "state", "try"], "長い手順は、動かさずに断る")
+        t = time.time(); r = call("play_look", text="A 0.1", wait=0); t = time.time() - t; print("   1秒の手順に %.2f秒" % t); ok(len(img(r)) == 1 and "終わりました" in r["content"][-1]["text"] and t < 1.6, "押して、終わったあとの画面が1回で届く。むだに待たない"); L = [pi.stdout.readline().strip() for _ in range(2)]
+        t = time.time(); r = call("play_look", text="long"); L.append(pi.stdout.readline().strip()); ok(not img(r) and "look" in r["content"][0]["text"] and time.time() - t < 1 and L == ["play", "state", "play"], "長い手順は、動かし始めてすぐ返る")
         c2 = br.new_context(viewport={"width": 390, "height": 800}, user_agent="Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile", is_mobile=True, has_touch=True); f = c2.new_page(); f.on("pageerror", lambda e: er.append(str(e))); f.on("console", lambda m: m.type == "error" and er.append(m.text))
         f.goto(B + "/screen#" + ID); ok(until(lambda: f.evaluate("v.videoWidth") > 0 and "映しています" in f.inner_text("#s1"), 25), "スマホに、同じ画面が映る"); ok("#" not in f.url, "合言葉はアドレスから消える")
         until(lambda: f.evaluate("v.videoWidth") == W[0], 15); print("   スマホ側", f.evaluate("[v.videoWidth,v.videoHeight]")); ok(f.evaluate("v.videoWidth") == W[0], "スマホ側も小さくしない"); time.sleep(1.5); f.screenshot(path="/tmp/s3.png")

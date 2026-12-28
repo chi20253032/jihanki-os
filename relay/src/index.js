@@ -44,7 +44,7 @@ const TOOLS = [
   tool('look', '今のSwitchの画面を写真で見る。動きを見たいときは times と gap で続けて撮る。小さい文字は area で一部だけを大きく見る。' + SEEN, {
     times: { type: 'integer', minimum: 1, maximum: 4, description: '何枚撮るか。書かなければ1枚' }, gap: { type: 'number', minimum: 0.1, maximum: 5, description: '次の1枚までの秒数。書かなければ0.5' },
     area: { type: 'array', items: { type: 'number', minimum: 0, maximum: 100 }, minItems: 4, maxItems: 4, description: '見る場所。[左, 上, 右, 下] を画面の何％かで書く。例: 右下の4分の1は [50,50,100,100]' } }, [], true),
-  tool('play_look', '手順を動かし（保存しない）、終わったあとの画面を写真で見る。45秒までの短い手順に使う。人が「始めて」と言った操作だけを動かす。' + SEEN + '\n' + LANG, { text, wait: { type: 'number', minimum: 0, maximum: 10, description: '終わってから撮るまでの秒数。書かなければ0.5' } }, ['text']),
+  tool('play_look', '手順を動かし（保存しない）、終わったあとの画面を写真で見る。続けて押してよいと分かっている操作は、1回にまとめると速い。45秒より長い手順は、動かし始めたところで返る。人が「始めて」と言った操作だけを動かす。' + SEEN + '\n' + LANG, { text, wait: { type: 'number', minimum: 0, maximum: 10, description: '終わってから撮るまでの秒数。書かなければ0.2' } }, ['text']),
   tool('halt', '動いているマクロをやめて、ボタンを全部はなす。'),
   tool('emergency_stop', '緊急停止。すぐに全部はなして、人がアプリで解除するまで何も受け付けなくする。人に「止めて」と強く言われたとき、危ないと思ったときに使う。'),
 ];
@@ -62,16 +62,13 @@ async function see(m, room, eye, key) {
     const r = await eye.look(Math.round(clip(a.times, 1, 4, 1)), clip(a.gap, 0.1, 5, 0.5), area);
     return { content: pic(r), isError: !!r.e };
   }
-  const t = await room.ask({ text: a.text, do: 'try' }, key);
-  if (t.e) return { content: [{ type: 'text', text: t.e }], isError: true };
-  if (t.r.seconds > 45) return { content: [{ type: 'text', text: '動かしていません。45秒より長い手順は、play で動かして、あとで look で見てください' }], isError: true };
-  const p = await room.ask({ text: a.text, do: 'play' }, key);
+  // 速さのため、頼むのは1回だけ。画面と様子は同時に取る
+  const p = await room.ask({ text: a.text, do: 'play' }, key), t0 = Date.now();
   if (p.e) return { content: [{ type: 'text', text: p.e }], isError: true };
-  await sleep(t.r.seconds);
-  let s = await room.ask({ do: 'state' }, key);
-  for (let i = 0; i < 5 && !s.e && s.r.running; i++) { await sleep(1); s = await room.ask({ do: 'state' }, key); }
-  await sleep(clip(a.wait, 0, 10, 0.5));
-  const r = await eye.look(1, 0.5, null);
+  const sec = p.r.running?.sec ?? 0;
+  if (sec > 45) return { content: [{ type: 'text', text: `動かし始めました。あと${sec}秒かかるので、終わったころに look で見てください` }], isError: false };
+  await sleep(Math.max(0, sec + clip(a.wait, 0, 10, 0.2) - (Date.now() - t0) / 1000));
+  const [r, s] = await Promise.all([eye.look(1, 0.5, null), room.ask({ do: 'state' }, key)]);
   return { content: [...pic(r), { type: 'text', text: s.e || JSON.stringify({ note: s.r.note, running: s.r.running, link: s.r.link }) }], isError: false };
 }
 
@@ -80,7 +77,7 @@ async function rpc(m, room, eye, key) {
   if (!m || m.jsonrpc !== '2.0' || typeof m.method !== 'string') return bad(-32600, 'Invalid Request');
   if (m.id === undefined) return null;                // 知らせだけ。返事はいらない
   const p = m.params || {};
-  if (m.method === 'initialize') return ok({ protocolVersion: VERS.includes(p.protocolVersion) ? p.protocolVersion : VERS[1], capabilities: { tools: {} }, serverInfo: { name: 'jihanki-controller', title: 'おうち自販機のコントローラー', version: '1.2.0' }, instructions: '家の自販機（Raspberry Pi Pico）が、Switchのコントローラーになる。' + NOTE + 'まず state を見る。長い手順は try_macro で確かめてから、短い動きで試し、人に結果を聞いてから回数を増やす。' });
+  if (m.method === 'initialize') return ok({ protocolVersion: VERS.includes(p.protocolVersion) ? p.protocolVersion : VERS[1], capabilities: { tools: {} }, serverInfo: { name: 'jihanki-controller', title: 'おうち自販機のコントローラー', version: '1.2.1' }, instructions: '家の自販機（Raspberry Pi Pico）が、Switchのコントローラーになる。' + NOTE + 'まず state を見る。長い手順は try_macro で確かめてから、短い動きで試し、人に結果を聞いてから回数を増やす。' });
   if (m.method === 'ping') return ok({});
   if (m.method === 'tools/list') return ok({ tools: TOOLS });
   if (m.method === 'tools/call') {
