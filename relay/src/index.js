@@ -7,7 +7,7 @@ import PAGE_HTML from './screen.html';
 import VISION from './vision.txt';
 import RULES from './rules.txt';
 
-const VER = '1.4.0';          // 変わったら、開いているページが自分で読み直す
+const VER = '1.4.1';          // 変わったら、開いているページが自分で読み直す
 const SCREEN = PAGE_HTML.replace('/*VISION*/', () => VISION).replace('__VER__', VER);
 
 const KEY = /^[0-9a-f]{48}$/, ROOM = /^[0-9a-f]{64}$/, EYE = /^[\w-]{24}$/;
@@ -120,7 +120,7 @@ async function smart(m, room, eye, key) {
     if (!to) return say(a.to ? `「${a.to}」はまだ覚えていません` : '行き先を書いてください', true);
     // 道を最初に全部決めて、まとめて1回で送る。あとは見ているだけで、ずれたときだけ送り直す
     const near = a.enter ? 0.45 : 0.4, t00 = Date.now(), log = [];
-    let late = 0.4, sends = 0, lost = 0, err = 0, pulse = 0, r = null, stuck = false, lead = null, first = true;
+    let late = 0.4, sends = 0, lost = 0, err = 0, pulse = 0, gain = 1, slow = 0, r = null, stuck = false, lead = null, first = true;
     const bail = async (why, q) => { await stop(); return say({ ok: false, why, pos: q?.pos, left: q?.d === undefined ? undefined : Math.round(q.d), way: log.slice(-8) }); };
     walk: for (;;) {
       if (Date.now() > end) return bail('まだ途中です。もう一度 go を呼ぶと続きを歩きます', r);
@@ -129,9 +129,12 @@ async function smart(m, room, eye, key) {
       if (r.fail) return bail(r.fail, r);
       lost = 0; if (r.d < near) break;
       if (r.d < 2.3) {                                      // 着く直前だけ、少しずつ合わせる
-        if (++pulse > 14) { if (r.d < 1) break; return bail('あと少しの所で進めません', r); }
-        const [x, y] = r.legs[0] || [0, 0], p = await play(`l(${Math.round(x * 72)},${Math.round(y * 72)}) ${Math.max(0.07, Math.min(0.34, r.d / 5.5)).toFixed(2)}`); if (p.e && ++err > 3) return bail(p.e, r);
-        await sleep(0.5 + late); const q = await ask('track'); if (q.moved !== undefined && r.pos && q.pos && r.d > 0.9 && Math.hypot(q.pos[0] - r.pos[0], q.pos[1] - r.pos[1]) < 0.12) stuck = pulse > 1; continue;
+        if (++pulse > 12) { if (r.d < 1.1) break; return bail('あと少しの所で進めません', r); }
+        const a0 = r.pos, vx = to[0] - a0[0], vy = to[1] - a0[1], side = pulse > 4 && slow > 1 && r.legs[0], [x, y] = side ? r.legs[0] : [vx / r.d, -vy / r.d];       // ふつうは、まっすぐ寄せる。動けないときだけ、よける道で
+        const p = await play(`l(${Math.round(x * 72)},${Math.round(y * 72)}) ${Math.max(0.07, Math.min(0.4, r.d / 5.5 * gain)).toFixed(2)}`); if (p.e && ++err > 3) return bail(p.e, r);
+        await sleep(0.55 + late); let q = await ask('track'); for (let k = 0; k < 4 && q.moved > 0.12; k++) { await sleep(0.2); q = await ask('track'); }      // 止まるまで待つ
+        if (q.pos) { const m = Math.hypot(q.pos[0] - a0[0], q.pos[1] - a0[1]); if (m < 0.12) { slow++; if (r.d > 0.9 && slow > 1) stuck = true; } else slow = 0; gain = Math.max(0.35, Math.min(2.2, gain * Math.max(0.55, Math.min(1.6, r.d / Math.max(0.15, m))))); }     // 動いた量を見て、次の強さを決める
+        continue;
       }
       const V = r.v, L = r.legs.slice(0, 14), T = []; let sum = 0;
       L.forEach(([x, y, l, run], i) => { const tail = i === L.length - 1 ? 0.7 : 0, k = `l(${Math.round(x * 100)},${Math.round(y * 100)})`; l = Math.max(0.2, l - tail);
