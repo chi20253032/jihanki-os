@@ -51,7 +51,7 @@ function show(h){dlg.innerHTML=h;if(!dlg.open)dlg.showModal()}
 function hide(){if(dlg.open)dlg.close()}
 
 /* ---- 中継所 */
-let ver='',back=1000,alive=0;
+let ver='__VER__',back=1000,alive=0;
 function link(){if(!id||closed)return;const g=ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/eye/'+id);
  g.onopen=()=>{back=1000;alive=Date.now();g.send('{"t":"hi"}');tellSrc();bar()};
  g.onmessage=e=>{alive=Date.now();if(e.data==='pong')return;let m;try{m=JSON.parse(e.data)}catch{return}

@@ -7,8 +7,8 @@ import PAGE_HTML from './screen.html';
 import VISION from './vision.txt';
 import RULES from './rules.txt';
 
-const VER = '1.3.2';          // 変わったら、開いているページが自分で読み直す
-const SCREEN = PAGE_HTML.replace('/*VISION*/', () => VISION);
+const VER = '1.3.3';          // 変わったら、開いているページが自分で読み直す
+const SCREEN = PAGE_HTML.replace('/*VISION*/', () => VISION).replace('__VER__', VER);
 
 const KEY = /^[0-9a-f]{48}$/, ROOM = /^[0-9a-f]{64}$/, EYE = /^[\w-]{24}$/;
 const WAIT = 15000;                 // Picoの返事を待つ時間
@@ -313,6 +313,8 @@ export class Room extends DurableObject {
   async query(q, a, ms = 8000) {
     const w = this.source();
     if (!w) return { e: 'Switchの画面が届いていません。ボードをつないだパソコンかスマホで、画面のページが動いているかを、人に見てもらってください' };
+    const u = w.deserializeAttachment();
+    if (u.v !== VER) { w.serializeAttachment({ ...u, v: VER }); w.send(JSON.stringify({ t: 'who', v: VER, src: u.eye, me: u.eye })); await new Promise(r => setTimeout(r, 200)); if (w.readyState !== 1) return { e: '画面のページを新しくしています。10秒ほど待って、もう一度試してください' }; }
     const n = this.shots = (this.shots || 0) + 1, id = `a${n}`;
     return new Promise(done => {
       const end = r => { clearTimeout(t); this.wait.delete(id); done(r); }, t = setTimeout(() => end({ e: '画面のページから返事がありません' }), ms);
