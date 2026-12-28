@@ -13,7 +13,6 @@ from kernel import now
 from web import ApiError
 
 FILE = "data/relay.json"            # 合言葉が入る。控えには入れない
-INBOX = "https://raw.githubusercontent.com/chi20253032/jihanki-os/pad/inbox.json"
 OLD = 30
 PING = 30
 
@@ -44,7 +43,7 @@ class Main:
         self.cutting = False
 
     def routes(self):
-        return {"POST /api/admin/relay": (self.put, 2), "POST /api/admin/relay_key": (self.show, 2), "POST /api/admin/inbox": (self.inbox, 2)}
+        return {"POST /api/admin/relay": (self.put, 2), "POST /api/admin/relay_key": (self.show, 2)}
 
     async def put(self, req, uid):
         b = req.body
@@ -74,28 +73,6 @@ class Main:
         if not self.s["url"] or not self.s["key"]:
             raise ApiError("先に、中継所のURLを入れてください", 409)
         return {"url": self.s["url"] + "/mcp/" + self.s["key"]}
-
-    async def inbox(self, req, uid):
-        """予備の道。GitHubに置いたマクロを受け取る。保存するだけで、動かさない"""
-        pad = self.pad()
-        buf = bytearray()
-        try:
-            await updater.fetch(self.a.opt("inbox_url", INBOX), buf.extend, 60_000)
-            L = json.loads(bytes(buf))["macros"]
-        except updater.UpdateError:
-            raise ApiError("まだ何も置かれていません", 404)
-        except (OSError, asyncio.TimeoutError, EOFError, MemoryError):
-            raise ApiError("受け取れませんでした。少し待って、もう一度押してください", 502)
-        except (ValueError, KeyError, TypeError):
-            raise ApiError("届いたマクロが壊れています")
-        got = []
-        bad = []
-        for m in L[:20]:
-            try:
-                got.append(pad.order({"do": "save", "name": m["name"], "text": m["text"], "times": m.get("times", 1)}, "relay")["saved"])
-            except (ApiError, KeyError, TypeError) as e:
-                bad.append("%s: %s" % (m.get("name", "?") if isinstance(m, dict) else "?", e))
-        return {"got": got, "bad": bad}
 
     def pad(self):
         x = self.a.apps.on.get("pad") if self.a.apps else None

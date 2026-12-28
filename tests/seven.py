@@ -11,14 +11,7 @@ if subprocess.run([MP, "-c", "import jpad"], capture_output=True).returncode:
 t = pathlib.Path(tempfile.mkdtemp()); d = t / "pico"; (d / "mock").mkdir(parents=True); (d / "data").mkdir()
 for k, v in run.MOCK.items(): (d / "mock" / k).write_text(v)
 shutil.copy(run.ROOT / "main.py", d); release.make_slot(d / "slot_a", 1); (d / "slot_a/relay_engine.mpy").unlink(); (d / "slot_a/ok").write_text("1")
-box = [{"macros": [{"name": "あいさつ", "text": "A 0.1\nwait 0.5", "times": 2}, {"name": "だめ", "text": "Q 1"}]}]
-class N(http.server.BaseHTTPRequestHandler):
-    def do_GET(s):
-        b = json.dumps(box[0]).encode() if box[0] is not None else b""
-        s.send_response(200 if b else 404); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
-    def log_message(s, *a): pass
-srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), N); threading.Thread(target=srv.serve_forever, daemon=True).start()
-CF = {"wifi_ssid": "x", "wifi_pass": "x", "update_key": run.KEY, "setup_code": "123456", "port": PORT, "guest_dns": PORT + 2, "health_wait": 1, "test": True, "relay_plain": True, "relay_wait": 1, "relay_ping": 2, "inbox_url": "http://127.0.0.1:%d/inbox.json" % srv.server_port}
+CF = {"wifi_ssid": "x", "wifi_pass": "x", "update_key": run.KEY, "setup_code": "123456", "port": PORT, "guest_dns": PORT + 2, "health_wait": 1, "test": True, "relay_plain": True, "relay_wait": 1, "relay_ping": 2}
 (d / "data/config.json").write_text(json.dumps(CF))
 import atexit
 p = run.Pico(d); atexit.register(lambda: p.p.poll() is None and p.kill()); p.boot()
@@ -94,7 +87,7 @@ P("set", again=True); P("run", id=mid, loops=1000); (d / "SWITCH_OFF").write_tex
 ws_test()
 # --- 控え
 bk = call("GET", "/api/admin/backup", sid=A); s = json.dumps(bk); ok(bk["data"]["macros"][0]["n"] == "歩く" and json.loads((d / "data/padkey.json").read_text())["k"] not in s, "控えにマクロは入り、鍵は入らない")
-r = call("POST", "/api/admin/inbox", {}, A); ok(r["got"] == ["あいさつ"] and "1行目" in r["bad"][0] and V()["run"] is None, "GitHubの予備から受け取る。保存するだけ"); box[0] = None; ok(call("POST", "/api/admin/inbox", {}, A)["_s"] == 404, "何も無ければ、そう言う")
+ok(call("POST", "/api/admin/inbox", {}, A)["_s"] == 404, "GitHubから受け取る道は、もう無い")
 # --- 中継所
 R = os.environ.get("RELAY")
 if R:
