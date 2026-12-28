@@ -13,5 +13,7 @@ runs:
       run: |
         python3 -m venv ~/pw && ~/pw/bin/pip install -q playwright==1.63.0 pillow==13.0.0
         ~/pw/bin/playwright install --only-shell chromium
-        ~/pw/bin/playwright install-deps chromium > /tmp/deps.log 2>&1 || { tail -20 /tmp/deps.log; exit 1; }
+        # 足りない部品があるときだけ、取りに行く（倉庫が混むと、5分待たされるため）
+        b=$(find ~/.cache/ms-playwright -type f \( -name chrome-headless-shell -o -name headless_shell \) | head -1)
+        if [ -z "$b" ] || ldd "$b" | grep -q "not found"; then ~/pw/bin/playwright install-deps chromium > /tmp/deps.log 2>&1 || { tail -20 /tmp/deps.log; exit 1; }; else echo "部品はそろっています"; fi
         echo "$HOME/pw/bin" >> "$GITHUB_PATH"
