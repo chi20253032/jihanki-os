@@ -30,6 +30,7 @@ TESTS = {
                  + PY + " tests/https.py --only firmware/dist/base-899.bin", {}),
     "pad": ("sh tests/pad.sh", {"BT": os.environ.get("BT", "/tmp/jihanki-mp/lib/btstack")}),
     "screen": (PY + " tests/screen.py", RELAY),
+    "walk": (PY + " tests/walk.py", RELAY),
     **{"ui-%d" % i: (PY + " tests/ui.py", {"UI_PART": str(i)}) for i in (1, 2, 4)},
     **{"ui-3%s" % k: (PY + " tests/ui.py", {"UI_PART": "3", "UI_PAGES": "%d/2" % i}) for i, k in enumerate("ab")},      # 管理のページを2つに手分け
     "new4": (PY + " tests/new4.py", CUSTOM),
