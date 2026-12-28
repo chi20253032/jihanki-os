@@ -7,6 +7,7 @@ import PAGE_HTML from './screen.html';
 import VISION from './vision.txt';
 import RULES from './rules.txt';
 
+const VER = '1.3.0';          // 変わったら、開いているページが自分で読み直す
 const SCREEN = PAGE_HTML.replace('/*VISION*/', () => VISION);
 
 const KEY = /^[0-9a-f]{48}$/, ROOM = /^[0-9a-f]{64}$/, EYE = /^[\w-]{24}$/;
@@ -168,7 +169,7 @@ async function rpc(m, room, eye, key) {
   if (!m || m.jsonrpc !== '2.0' || typeof m.method !== 'string') return bad(-32600, 'Invalid Request');
   if (m.id === undefined) return null;                // 知らせだけ。返事はいらない
   const p = m.params || {};
-  if (m.method === 'initialize') return ok({ protocolVersion: VERS.includes(p.protocolVersion) ? p.protocolVersion : VERS[1], capabilities: { tools: {} }, serverInfo: { name: 'jihanki-controller', title: 'おうち自販機のコントローラー', version: '1.3.0' }, instructions: '家の自販機（Raspberry Pi Pico）が、Switchのコントローラーになる。' + NOTE + 'まず state を見る。長い手順は try_macro で確かめてから、短い動きで試し、人に結果を聞いてから回数を増やす。' });
+  if (m.method === 'initialize') return ok({ protocolVersion: VERS.includes(p.protocolVersion) ? p.protocolVersion : VERS[1], capabilities: { tools: {} }, serverInfo: { name: 'jihanki-controller', title: 'おうち自販機のコントローラー', version: VER }, instructions: '家の自販機（Raspberry Pi Pico）が、Switchのコントローラーになる。' + NOTE + 'まず state を見る。長い手順は try_macro で確かめてから、短い動きで試し、人に結果を聞いてから回数を増やす。' });
   if (m.method === 'ping') return ok({});
   if (m.method === 'tools/list') return ok({ tools: TOOLS });
   if (m.method === 'tools/call') {
@@ -322,7 +323,7 @@ export class Room extends DurableObject {
       const on = !!m.on;
       w.serializeAttachment({ ...s, src: on ? { at: s.src?.at || Date.now(), name: String(m.name || '').slice(0, 60) } : null });
       this.tell();
-    } else if (m.t === 'hi') { try { w.send(JSON.stringify({ t: 'who', src: this.source()?.deserializeAttachment().eye || null, me: s.eye })); } catch { } }
+    } else if (m.t === 'hi') { try { w.send(JSON.stringify({ t: 'who', v: VER, src: this.source()?.deserializeAttachment().eye || null, me: s.eye })); } catch { } }
     else if (m.t === 'rtc' && typeof m.to === 'string') {          // 映像はここを通らない。家の中で直接つなぐための、あいさつだけ渡す
       const to = this.eyes().find(x => x.deserializeAttachment().eye === m.to);
       if (to) try { to.send(JSON.stringify({ t: 'rtc', from: s.eye, d: m.d })); } catch { }
@@ -330,7 +331,7 @@ export class Room extends DurableObject {
   }
   tell(but) {
     const src = this.eyes(true).filter(x => x !== but).sort((x, y) => y.deserializeAttachment().src.at - x.deserializeAttachment().src.at)[0]?.deserializeAttachment().eye || null;
-    for (const x of this.eyes()) if (x !== but) try { x.send(JSON.stringify({ t: 'who', src, me: x.deserializeAttachment().eye })); } catch { }
+    for (const x of this.eyes()) if (x !== but) try { x.send(JSON.stringify({ t: 'who', v: VER, src, me: x.deserializeAttachment().eye })); } catch { }
   }
   webSocketMessage(w, m) {
     const s = w.deserializeAttachment();
