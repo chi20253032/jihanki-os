@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#000000"><title>Switchの画面</title>
+<style>
+:root{--panel:#1c2836;--line:#3a4a5d;--ink:#f1f5f9;--sub:#a9b8c8;--key:#ffb02e;--on:#62d58c;--bad:#ff8d7a}
+*{box-sizing:border-box}html,body{height:100%;margin:0;background:#000;color:var(--ink);font:16px/1.6 system-ui,"Hiragino Sans","Yu Gothic UI",sans-serif}
+[hidden]{display:none!important}
+body{display:flex;flex-direction:column;overflow:hidden}
+#stage{flex:1;min-height:0;position:relative;display:grid;place-items:center}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#msg{position:relative;max-width:32em;padding:20px;text-align:center;font-size:18px}
+#bar{display:flex;align-items:center;gap:8px;padding:8px max(12px,env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));background:var(--panel)}
+#st{flex:1;min-width:0;font-size:14px;line-height:1.4}#st b{display:block;font-size:15px}#st b::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px;background:var(--bad)}#st b.ok::before{background:var(--on)}#st span{color:var(--sub)}
+button,select,input,.b{font:inherit;color:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:transparent;padding:8px 14px}
+button,.b{cursor:pointer;text-decoration:none;display:inline-block}button:hover,.b:hover{border-color:var(--key)}:focus-visible{outline:3px solid var(--key);outline-offset:2px}
+.main{background:var(--key);border-color:var(--key);color:#241500;font-weight:700}
+select,input{width:100%;background:#0e1620}option{background:#0e1620}
+dialog{color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:12px;width:min(34em,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:22px;overflow:auto}dialog::backdrop{background:#000b}
+h1,h2{margin:0 0 8px;line-height:1.35;text-wrap:balance}h1{font-size:22px}h2{font-size:17px;margin-top:22px}p{margin:0 0 12px}.sub{color:var(--sub);font-size:14px}
+.pick{display:grid;gap:10px}.pick button{text-align:left;padding:14px}.pick b{display:block;font-size:17px}.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+label{display:block;margin:10px 0 4px}.err{color:var(--bad)}svg.qr{width:190px;display:block;border-radius:6px}
+:fullscreen #bar{display:none}@media(max-width:480px){#bar{flex-wrap:wrap}#st{flex:1 0 100%}#bar button{flex:1;padding:8px 6px}}
+</style></head><body>
+<main id="stage"><video id="v" autoplay playsinline muted></video><div id="msg" role="status"></div></main>
+<div id="bar"><div id="st"><b id="s1">準備しています</b><span id="s2"></span></div><button id="snd">音を出す</button><button id="full">全画面</button><button id="set">設定</button></div>
+<dialog id="d"></dialog>
+<script>
+'use strict';
+const $=s=>document.querySelector(s),v=$('#v'),dlg=$('#d'),esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';'),sleep=t=>new Promise(r=>setTimeout(r,t));
+const S={get(k){try{return localStorage.getItem('jscreen_'+k)}catch{return null}},set(k,x){try{x==null?localStorage.removeItem('jscreen_'+k):localStorage.setItem('jscreen_'+k,x)}catch{}}};
+/* QRコード。ui/qr.js と同じ */
+function qr(text){const d=[...new TextEncoder().encode(text)],T=[[16,10,1],[28,16,1],[44,26,1],[32,18,2],[43,24,2]],v=T.findIndex(t=>t[0]*t[2]>=d.length+2);if(v<0)return '';const [dc,ec,nb]=T[v],N=21+v*4,bits=[];
+ const put=(x,n)=>{for(let i=n-1;i>=0;i--)bits.push(x>>i&1)};put(4,4);put(d.length,8);d.forEach(b=>put(b,8));put(0,Math.min(4,dc*nb*8-bits.length));while(bits.length%8)bits.push(0);const by=[];for(let i=0;i<bits.length;i+=8)by.push(parseInt(bits.slice(i,i+8).join(''),2));for(let i=0;by.length<dc*nb;i++)by.push(i%2?17:236);
+ const E=[],L=[];for(let i=0,x=1;i<255;i++){E[i]=x;L[x]=i;x<<=1;if(x>255)x^=285}const mul=(a,b)=>a&&b?E[(L[a]+L[b])%255]:0;let g=[1];for(let i=0;i<ec;i++){const n=Array(g.length+1).fill(0);g.forEach((c,j)=>{n[j]^=c;n[j+1]^=mul(c,E[i])});g=n}
+ const B=[],C=[];for(let k=0;k<nb;k++){const b=by.slice(k*dc,k*dc+dc),r=[...b,...Array(ec).fill(0)];for(let i=0;i<dc;i++){const f=r[i];if(f)g.forEach((c,j)=>r[i+j]^=mul(c,f))}B.push(b);C.push(r.slice(dc))}const out=[];for(let i=0;i<dc;i++)B.forEach(b=>out.push(b[i]));for(let i=0;i<ec;i++)C.forEach(b=>out.push(b[i]));
+ const M=Array.from({length:N},()=>Array(N).fill(null)),set=(r,c,x)=>{if(r>=0&&c>=0&&r<N&&c<N)M[r][c]=x};for(const [r,c] of [[0,0],[0,N-7],[N-7,0]])for(let i=-1;i<8;i++)for(let j=-1;j<8;j++){const k=Math.max(Math.abs(i-3),Math.abs(j-3));set(r+i,c+j,k!==2&&k<4?1:0)}if(v){const p=N-7;for(let i=-2;i<3;i++)for(let j=-2;j<3;j++)set(p+i,p+j,Math.max(Math.abs(i),Math.abs(j))!==1?1:0)}for(let i=8;i<N-8;i++)M[6][i]=M[i][6]=i%2?0:1;
+ const f=21522;const F=i=>f>>i&1;for(let i=0;i<15;i++){const b=F(i);i<6?set(i,8,b):i<8?set(i+1,8,b):set(N-15+i,8,b);i<8?set(8,N-1-i,b):i<9?set(8,7,b):set(8,14-i,b)}set(N-8,8,1);
+ let q=0;const S=out.flatMap(b=>[7,6,5,4,3,2,1,0].map(i=>b>>i&1));for(let c=N-1,up=1;c>0;c-=2,up^=1){if(c===6)c--;for(let k=0;k<N;k++){const r=up?N-1-k:k;for(const j of [c,c-1])if(M[r][j]===null)M[r][j]=(S[q++]||0)^((r+j)%2===0?1:0)}}
+ let p='';M.forEach((r,y)=>r.forEach((b,i)=>{if(b)p+=`M${i+4} ${y+4}h1v1h-1z`}));return `<svg class="qr" viewBox="0 0 ${N+8} ${N+8}" shape-rendering="crispEdges" role="img" aria-label="QRコード"><path fill="#fff" d="M0 0h${N+8}v${N+8}H0z"/><path d="${p}"/></svg>`}
+const FMT=[[3840,2160,50],[2560,1440,50],[1920,1080,50],[3840,2160,24],[2560,1440,24],[1920,1080,24],[1280,720,50],[1280,720,24]];
+const BOARD=/capture|captura|hdmi|usb ?(video|3|2|\d*\.)|uvc|cam ?link|game|ms21|live ?gamer|elgato|avermedia|external|キャプチャ/i;
+let id=S.get('id'),role=S.get('role'),ws,me='',src='',vt=null,at=null,opening=false,gen=0,seen='',fps=0,wake=null,warn='',closed=false;
+const isPhone=/Android|iPhone|iPad/i.test(navigator.userAgent),isWin=/Windows/i.test(navigator.userAgent);
+const msg=t=>{$('#msg').textContent=t;$('#msg').hidden=!t};
+function bar(){const up=ws&&ws.readyState===1,live=role==='src'?vt&&vt.readyState==='live':v.videoWidth&&pcV&&pcV.connectionState==='connected';
+ $('#s1').className=up&&live?'ok':'';$('#s1').textContent=!up?'中継所につないでいます':role==='src'?(live?'Claudeから見えます':'ボードを待っています'):(live?'映しています':src?'映像を待っています':'ボードがつながっていません');
+ $('#s2').textContent=[live&&v.videoWidth?`${v.videoWidth}×${v.videoHeight}${fps?`、${fps}コマ`:''}`:'',seen?`Claudeが見た時刻 ${seen}`:'',warn].filter(Boolean).join('　');
+ $('#snd').textContent=S.get('snd')==='0'||v.muted?'音を出す':'音を消す'}
+const b64u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_');
+const derive=async k=>b64u(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(k+':screen'))).slice(0,24);
+function show(h){dlg.innerHTML=h;if(!dlg.open)dlg.showModal()}
+function hide(){if(dlg.open)dlg.close()}
+
+/* ---- 中継所 */
+let back=1000,alive=0;
+function link(){if(!id||closed)return;const g=ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/eye/'+id);
+ g.onopen=()=>{back=1000;alive=Date.now();g.send('{"t":"hi"}');tellSrc();bar()};
+ g.onmessage=e=>{alive=Date.now();if(e.data==='pong')return;let m;try{m=JSON.parse(e.data)}catch{return}
+  if(m.t==='who'){me=m.me;const was=src;src=m.src||'';if(role==='view'){if(!src){endView();msg('ボードをつないだパソコンかスマホで、このページが動くと映ります。')}else if(src!==was||!pcV)want()}bar()}
+  else if(m.t==='shot')shots(m,g);else if(m.t==='rtc')rtc(m)};
+ g.onclose=()=>{if(ws!==g)return;bar();setTimeout(()=>{if(ws===g)link()},back);back=Math.min(back*1.7,15000)}}
+const say=o=>{if(ws&&ws.readyState===1){ws.send(JSON.stringify(o));return true}return false};
+setInterval(()=>{if(!ws)return;if(ws.readyState===1){if(Date.now()-alive>50000){const w=ws;ws=null;try{w.close()}catch{}link()}else ws.send('ping')}},20000);
+const tellSrc=()=>say({t:'src',on:role==='src'&&!!vt&&vt.readyState==='live',name:vt?vt.label:''});
+
+/* ---- 写真 */
+async function frame(){if(window.MediaStreamTrackProcessor){const c=vt.clone(),r=new MediaStreamTrackProcessor({track:c,maxBufferSize:1}).readable.getReader();
+  try{const x=await Promise.race([r.read(),sleep(4000)]);if(x&&x.value)return x.value}catch{}finally{r.cancel().catch(()=>{});c.stop()}}
+ if(v.readyState<2)throw new Error('映像がまだ来ていません');return v}
+async function shoot(area){const f=await frame(),W=f.displayWidth||f.videoWidth,H=f.displayHeight||f.videoHeight;let x=0,y=0,w=W,h=H,z=1;
+ if(area){x=Math.floor(W*area[0]/100);y=Math.floor(H*area[1]/100);w=Math.max(8,Math.min(W-x,Math.round(W*(area[2]-area[0])/100)));h=Math.max(8,Math.min(H-y,Math.round(H*(area[3]-area[1])/100)));z=Math.max(1,Math.min(4,1280/w,1280/h))}
+ const c=new OffscreenCanvas(Math.round(w*z),Math.round(h*z)),g=c.getContext('2d',{alpha:false});g.imageSmoothingQuality='high';g.drawImage(f,x,y,w,h,0,0,c.width,c.height);f.close&&f.close();
+ let q=.92,b;do{b=await c.convertToBlob({type:'image/jpeg',quality:q});q-=.08}while(b.size>3.6e6&&q>.5);   // Claudeが受け取れるのは5MBまで。大きさは変えない
+ const d=await new Promise((ok,ng)=>{const r=new FileReader;r.onload=()=>ok(r.result.split(',')[1]);r.onerror=ng;r.readAsDataURL(b)});return{w:c.width,h:c.height,d}}
+async function shots(m,g){const out=o=>g.readyState===1&&g.send(JSON.stringify({t:'shot',n:m.n,...o}));
+ try{if(!vt||vt.readyState!=='live')throw new Error('ボードの映像が切れています');
+  for(let k=0;k<m.times;k++){if(k)await sleep(m.gap*1000);const p=await shoot(m.area),P=300000,of=Math.ceil(p.d.length/P);for(let i=0;i<of;i++)out({k,i,of,w:p.w,h:p.h,d:p.d.slice(i*P,i*P+P)})}
+  seen=new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit',second:'2-digit'});bar()}catch(e){out({e:'画面を撮れませんでした: '+(e.message||e)})}}
+
+/* ---- ボードをつないだ側 */
+const devs=async k=>(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind===k&&d.deviceId);
+async function ask(){let l=await devs('videoinput');if(l.length&&l[0].label)return l;const s=await navigator.mediaDevices.getUserMedia({video:true});l=await devs('videoinput');s.getTracks().forEach(t=>t.stop());return l}
+function endSrc(){gen++;for(const t of[vt,at])if(t){t.onended=null;t.stop()}vt=at=null;v.srcObject=null;for(const p of pcs.values())p.close();pcs.clear();tellSrc()}
+async function openV(dev){const base={deviceId:{exact:dev}},f=(S.get('fmt')||'').split('x').map(Number),L=f.length===3?[f,...FMT]:FMT;
+ for(const rm of[{resizeMode:{exact:'none'}},{}])for(const[w,h,r]of L)try{return await navigator.mediaDevices.getUserMedia({video:{...base,width:{exact:w},height:{exact:h},frameRate:{min:r,ideal:60},...rm}})}catch(e){if(e.name!=='OverconstrainedError')throw e}
+ return navigator.mediaDevices.getUserMedia({video:{...base,width:{ideal:3840},height:{ideal:2160},frameRate:{ideal:60}}})}
+async function startSrc(pick){if(opening)return;opening=true;const my=++gen;try{
+  if(!navigator.mediaDevices)throw new Error('このブラウザでは使えません');
+  const l=await ask();let dev=l.find(d=>d.deviceId===S.get('dev'))||l.find(d=>d.label&&d.label===S.get('devn'));
+  if(!dev&&!S.get('dev')){const c=l.filter(d=>BOARD.test(d.label));if(c.length===1)dev=c[0]}
+  if(pick||!dev){if(!pick&&S.get('dev')){msg('ボードが見つかりません。USBを挿すと、自動で始まります。');return}msg('');choose(l);return}
+  S.set('dev',dev.deviceId);S.set('devn',dev.label);
+  const s=await openV(dev.deviceId);if(my!==gen){s.getTracks().forEach(t=>t.stop());return}
+  vt=s.getVideoTracks()[0];vt.contentHint='motion';vt.onended=()=>{endSrc();msg('ボードの映像が切れました。つなぎ直しています。');bar()};
+  at=null;const au=await devs('audioinput'),a=dev.groupId&&au.find(x=>x.groupId===dev.groupId&&x.deviceId!=='default'&&x.deviceId!=='communications')||au.find(x=>BOARD.test(x.label)&&x.deviceId!=='default'&&x.deviceId!=='communications');
+  if(a||!au.some(x=>x.label))try{const A={echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:{ideal:2},sampleRate:{ideal:48000}};
+   let t=(await navigator.mediaDevices.getUserMedia({audio:a?{...A,deviceId:{exact:a.deviceId}}:A})).getAudioTracks()[0];
+   if(!a){const b=(await devs('audioinput')).find(x=>x.groupId===dev.groupId&&x.deviceId!=='default'&&x.deviceId!=='communications');t.stop();t=b?(await navigator.mediaDevices.getUserMedia({audio:{...A,deviceId:{exact:b.deviceId}}})).getAudioTracks()[0]:null}
+   at=t}catch{}
+  if(my!==gen){at&&at.stop();return}
+  v.srcObject=new MediaStream([vt,at].filter(Boolean));msg('');sound();tellSrc();say({t:'hi'})
+ }catch(e){const n=e.name;msg(n==='NotAllowedError'?'カメラの許可がオフです。アドレスの横のマークから、カメラとマイクを「許可」にしてください。':n==='NotReadableError'||n==='AbortError'?'ボードを開けません。OBSなど、ボードを使っているほかのソフトを閉じると、自動で始まります。':n==='NotFoundError'?(isPhone?'このスマホは、ボードをカメラとして認識していません。':'ボードが見つかりません。USBを挿すと、自動で始まります。'):'始められませんでした: '+(e.message||e))}
+ finally{opening=false;bar()}}
+function choose(l){show(`<h1>どれがSwitchの映像ですか？</h1><p class="sub">選んだ映像だけがClaudeから見えます。${isPhone?'ボードが一覧に無いときは、このスマホでは認識できていません。':''}</p><div class="pick">${l.map((d,i)=>`<button data-i="${i}"><b>${esc(d.label||'カメラ '+(i+1))}</b>${BOARD.test(d.label)?'ボードのようです':isPhone?'スマホのカメラ（Switchの画面に向けて使えます）':'ふつうのカメラかもしれません'}</button>`).join('')||'<p class="err">映像の入り口が1つもありません。</p>'}</div><div class="row"><button id="x">とじる</button></div>`);
+ dlg.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{const d=l[b.dataset.i];S.set('dev',d.deviceId);S.set('devn',d.label);S.set('fmt',null);hide();endSrc();startSrc()});$('#x').onclick=hide}
+setInterval(()=>{if(role==='src'&&id&&!vt&&!opening&&!dlg.open&&S.get('dev'))startSrc()},5000);
+if(navigator.mediaDevices)navigator.mediaDevices.addEventListener('devicechange',()=>{if(role==='src'&&id&&!vt&&!dlg.open)startSrc()});
+
+/* ---- 映像を家の中で直接送る。中継所は、あいさつだけ渡す */
+const pcs=new Map;let pcV=null,wantT=0;
+const munge=s=>s.replace(/a=fmtp:(\d+) (.*)/g,(l,p,r)=>new RegExp(`a=rtpmap:${p} opus/`).test(s)?`a=fmtp:${p} ${r};stereo=1;sprop-stereo=1;maxaveragebitrate=256000`:/apt=/.test(r)?l:`a=fmtp:${p} ${r};x-google-start-bitrate=20000;x-google-max-bitrate=80000`);
+const mk=to=>{const p=new RTCPeerConnection();p.onicecandidate=e=>e.candidate&&say({t:'rtc',to,d:{ice:e.candidate}});return p};
+function endView(){if(pcV){pcV.close();pcV=null}v.srcObject=null}
+function want(){endView();if(typeof RTCPeerConnection==='undefined'){msg('映像を受け取れません。ShieldsなどのWebRTCを止める設定を、このページだけオフにしてください。');return}
+ msg('映像をつないでいます。');const n=++wantT;say({t:'rtc',to:src,d:{want:1}});setTimeout(()=>{if(n===wantT&&role==='view'&&src&&!(pcV&&pcV.connectionState==='connected')){want();msg('まだつながりません。同じWi-Fiにいるか、BraveのShieldsがオフかを見てください。')}},12000)}
+async function rtc(m){const d=m.d||{};try{
+ if(role==='src'){if(d.want){if(!vt)return;pcs.get(m.from)?.close();const p=mk(m.from);pcs.set(m.from,p);for(const t of[vt,at])if(t)p.addTrack(t,v.srcObject);
+   p.onconnectionstatechange=()=>{if(['failed','closed'].includes(p.connectionState)&&pcs.get(m.from)===p){p.close();pcs.delete(m.from)}};
+   const o=await p.createOffer();o.sdp=munge(o.sdp);await p.setLocalDescription(o);say({t:'rtc',to:m.from,d:{sdp:p.localDescription}})}
+  else{const p=pcs.get(m.from);if(!p)return;if(d.sdp){await p.setRemoteDescription({type:d.sdp.type,sdp:munge(d.sdp.sdp)});
+    for(const s of p.getSenders())if(s.track&&s.track.kind==='video'){const q=s.getParameters();q.degradationPreference='maintain-resolution';q.encodings.forEach(e=>{e.maxBitrate=8e7;e.scaleResolutionDownBy=1;e.maxFramerate=60});await s.setParameters(q).catch(()=>{})}}
+   else if(d.ice)await p.addIceCandidate(d.ice)}}
+ else if(role==='view'&&m.from===src){if(d.sdp){endView();const p=pcV=mk(m.from);p.ontrack=e=>{if(e.receiver.jitterBufferTarget!==undefined)e.receiver.jitterBufferTarget=0;if(v.srcObject!==e.streams[0]){v.srcObject=e.streams[0];sound()}};
+   p.onconnectionstatechange=()=>{if(p!==pcV)return;if(p.connectionState==='connected')msg('');else if(p.connectionState==='failed')want();else if(p.connectionState==='disconnected')setTimeout(()=>{if(p===pcV&&p.connectionState!=='connected')want()},4000);bar()};
+   await p.setRemoteDescription(d.sdp);const a=await p.createAnswer();a.sdp=munge(a.sdp);await p.setLocalDescription(a);say({t:'rtc',to:m.from,d:{sdp:p.localDescription}})}
+  else if(d.ice&&pcV)await pcV.addIceCandidate(d.ice)}
+ }catch(e){console.warn(e)}}
+
+/* ---- 音、画面 */
+function sound(){v.muted=S.get('snd')==='0'||document.hidden;v.play().catch(()=>{v.muted=true;v.play().catch(()=>{});bar()});bar()}
+$('#snd').onclick=()=>{S.set('snd',S.get('snd')==='0'||v.muted?'1':'0');sound()};
+$('#full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.().catch(()=>{});
+v.ondblclick=()=>$('#full').click();
+const awake=async()=>{if(isPhone&&!document.hidden&&navigator.wakeLock)try{wake=await navigator.wakeLock.request('screen')}catch{}};
+document.addEventListener('visibilitychange',()=>{sound();awake();if(!document.hidden&&ws&&ws.readyState>1)link()});
+let cnt=0;const tick=()=>{cnt++;v.requestVideoFrameCallback(tick)};if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(tick);
+setInterval(()=>{fps=document.hidden?0:Math.round(cnt/2);cnt=0;bar()},2000);
+function shields(){try{const c=new OffscreenCanvas(32,32),g=c.getContext('2d');g.fillStyle='#7b5a3c';g.fillRect(0,0,32,32);const d=g.getImageData(0,0,32,32).data;for(let i=0;i<d.length;i+=4)if(d[i]!==123||d[i+1]!==90||d[i+2]!==60)return true}catch{return true}return false}
+
+/* ---- 設定 */
+function pair(e){show(`<h1>Switchの画面を、Claudeとスマホで見る</h1><p>自販機アプリの「Claudeとつなぐ」にある<b>Claude用のURL</b>を貼ってください。最初の1回だけです。</p><label for="u">Claude用のURL</label><input id="u" type="password" autocomplete="off" spellcheck="false" placeholder="https://…/mcp/…">${e?`<p class="err">${e}</p>`:''}<p class="sub">このURLからは、画面を見るだけの合言葉を作ります。URLそのものは保存しません。</p><div class="row"><button class="main" id="ok">つなぐ</button></div>`);
+ dlg.oncancel=x=>x.preventDefault();const go=async()=>{const t=$('#u').value.trim(),m=t.match(/^https?:\/\/([^/]+)\/mcp\/([0-9a-f]{48})\/?$/);if(!m)return pair('URLの形がちがいます。最初から最後まで、全部貼ってください。');if(m[1]!==location.host)return pair('別の中継所のURLです。このページと同じ中継所のURLを貼ってください。');id=await derive(m[2]);S.set('id',id);dlg.oncancel=null;hide();main()};
+ $('#ok').onclick=go;$('#u').onkeydown=x=>{if(x.key==='Enter')go()}}
+function roles(){show(`<h1>この${isPhone?'スマホ':'パソコン'}の役目は？</h1><div class="pick"><button data-r="src"><b>ボードをつなぐ</b>ここの映像を、Claudeとほかの機械に見せます</button><button data-r="view"><b>見るだけ</b>ほかの機械につないだSwitchの画面を映します</button></div>`);
+ dlg.oncancel=x=>x.preventDefault();dlg.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{dlg.oncancel=null;hide();if(role==='src')endSrc();else endView();role=b.dataset.r;S.set('role',role);src='';start()})}
+$('#set').onclick=async()=>{const cap=role==='src'&&vt&&vt.getCapabilities?vt.getCapabilities():null,cur=vt?vt.getSettings():{},F=FMT.filter(([w,h,r])=>cap&&cap.width&&w<=cap.width.max&&h<=cap.height.max&&(!cap.frameRate||r<=cap.frameRate.max));
+ const url=location.origin+'/screen#'+id;
+ show(`<h1>設定</h1><p>役目：<b>${role==='src'?'ボードをつなぐ':'見るだけ'}</b></p><div class="row"><button id="r">役目を変える</button>${role==='src'?'<button id="p">映像の入り口を選ぶ</button>':''}</div>
+ ${role==='src'?`<h2>画質</h2><p class="sub">今は ${esc(cur.width||'?')}×${esc(cur.height||'?')}、${Math.round(cur.frameRate||0)}コマ。${at?'音も入っています。':'音の入り口は見つかりませんでした。'}</p><select id="f" aria-label="画質"><option value="">自動（いちばん良いもの）</option>${F.map(([w,h,r])=>`<option value="${w}x${h}x${r}" ${S.get('fmt')===`${w}x${h}x${r}`?'selected':''}>${w}×${h}、${r>30?'50〜60':'24〜30'}コマ</option>`).join('')}</select>`:''}
+ <h2>ほかのスマホやパソコンで見る</h2><p class="sub">このQRを読むと、Switchの画面を見られます。操作はできません。家族以外には見せないでください。</p>${qr(url)||`<input readonly value="${esc(url)}">`}
+ ${isWin&&role==='src'?`<h2>ログインしたら自動で始める</h2><p class="sub">Braveを使います。ダウンロードしたファイルを1回実行してください。中身はメモ帳で読めます。</p><div class="row"><a class="b main" href="/brave-start.bat" download>自動で始める設定</a><a class="b" href="/brave-stop.bat" download>元に戻す設定</a></div>`:''}
+ <h2>つなぎ直す</h2><div class="row"><button id="n">Claude用のURLを貼り直す</button><button class="main" id="x">とじる</button></div>`);
+ $('#x').onclick=hide;$('#r').onclick=roles;$('#n').onclick=()=>{S.set('id',null);id=null;if(ws){const w=ws;ws=null;w.close()}pair()};
+ if($('#p'))$('#p').onclick=async()=>{hide();startSrc(true)};if($('#f'))$('#f').onchange=e=>{S.set('fmt',e.target.value||null);hide();endSrc();startSrc()}};
+function start(){bar();if(role==='src')startSrc();else{msg('ボードをつないだ機械を探しています。');say({t:'hi'})}tellSrc();awake()}
+function main(){if(!ws)link();if(shields())warn='BraveのShieldsを、このページだけオフにしてください';if(!role)roles();else start()}
+(async()=>{const k=location.pathname.match(/^\/mcp\/([0-9a-f]{48})$/),h=location.hash.match(/^#([\w-]{24})$/);
+ if(k)id=await derive(k[1]);else if(h)id=h[1];if(k||h){S.set('id',id);if(h&&!role){role='view';S.set('role',role)}}
+ if(location.pathname!=='/screen'||location.hash)history.replaceState(null,'','/screen');bar();id?main():pair()})();
+</script></body></html>
