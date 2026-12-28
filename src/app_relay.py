@@ -211,18 +211,21 @@ class Main:
                 self.a.k.log("warn", "中継所から、署名の合わない命令が来たので捨てました")
                 continue
             last = int(num)
-            out = json.dumps(self.answer(last, b[j + 1:])).encode()
+            out = json.dumps(await self.answer(last, b[j + 1:])).encode()
             w.write(frame(1, out))
             await w.drain()
 
-    def answer(self, n, b):
+    async def answer(self, n, b):
         try:
             b = json.loads(b)
             t = now()
             if t and abs(t - b["t"]) > OLD and b["do"] not in ("stop", "halt"):       # 止める命令だけは、遅れて届いても効かせる
                 raise ApiError("命令が届くのが遅すぎたので、動かしませんでした")
             self.n += 1
-            return {"n": n, "r": self.pad().order(b, "relay")}
+            p = self.pad()
+            if b["do"] in ("press", "play", "run"):
+                await p.ready()
+            return {"n": n, "r": p.order(b, "relay")}
         except ApiError as e:
             return {"n": n, "e": str(e)}
         except (KeyError, TypeError, ValueError, AttributeError):

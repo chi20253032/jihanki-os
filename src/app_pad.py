@@ -1,13 +1,14 @@
 # コントローラー。画面、AI、マクロ、中継所からの入力を1か所で受け、安全チェックを通してから、C言語の芯へ渡す
-# 決まり: 状態は「待機」「操作許可」「緊急停止」。緊急停止を解けるのは、アプリでパスワードを入れた人だけ
+# 決まり: Switchとつながっていれば、いつでも操作できる。止めるのは緊急停止だけで、解けるのはアプリでパスワードを入れた人だけ
+# 芯（C言語）の「許可」は、つながっている間ずっと出しておく。通信が切れたら、ボタンははなすが、操作はやめない
 import asyncio
 import binascii
-import os
+import json
 import time
 
 import pad_lang
 from app_life import read, write
-from kernel import JST, now, today
+from kernel import JST, now
 from web import ApiError
 
 try:
@@ -17,9 +18,11 @@ except ImportError:
 
 FILE = "data/pad.json"
 KEY = "data/padkey.json"    # Switchとの鍵。控えにも画面にも出さない
-WHY = ("", "通信が途絶えたので、全部はなしました", "OSが忙しくなりすぎたので、止めました", "Switchとの接続が切れたので、止めました", "マクロが終わりました", "緊急停止しました")
+WHY = ("", "スマホの通信が切れたので、ボタンをはなしました", "OSが忙しくなりすぎたので、止めました", "Switchとの接続が切れたので、止めました", "マクロが終わりました", "緊急停止しました")
 FROM = {"app": "アプリ", "ai": "自販機のAI", "relay": "Claude", "plan": "予約"}
 MACROS = 30
+HOLD = 2500         # スマホから何も来なくなっても、この時間（ミリ秒）は押したままにする。短い途切れでは、はなさない
+TRY = 120           # Switchとの接続が切れたとき、つなぎ直しを続ける秒数
 
 
 def clock(v):
@@ -43,7 +46,7 @@ class Main:
     def __init__(self, a):
         self.a = a
         self.s = read(FILE, {"stop": False, "macros": [], "sens": [100, 100], "turbo": [], "half": 50, "home": False, "how": "bt",
-                             "auto": {"on": False, "from": "00:00", "to": "23:59", "max": 60, "again": False}, "used": ["", 0]})
+                             "auto": {"on": False, "from": "00:00", "to": "23:59", "max": 60, "again": False}, "used": ["", 0]})       # autoのagain以外とusedは、前の版に戻ったとき用
         self.hist = []
         self.now = None         # 動かしているマクロ [名前, 回数, 時間, だれ, 始めた時刻]
         self.note = ""
@@ -52,6 +55,12 @@ class Main:
         self.saved = None
         self.live = {}
         self.seen = None
+        self.keep_on = False    # つないでおきたいか。「切る」を押すまでは、切れてもつなぎ直す
+        self.cut = False        # 「切る」を押した。もう一度つなぐまでは、自分からはつながない
+        self.lost = 0
+        self.t_call = 0
+        self.socks = 0
+        self.owner = None       # いま画面から押している通信
         self.want = None        # 切れたとき、もう一度やり直すマクロ（「やり直す」をオンにしたときだけ）
         if jpad:
             jpad.begin()
@@ -72,28 +81,40 @@ class Main:
         st = jpad.state()
         if st[0] == 2:
             raise ApiError("緊急停止中です。アプリで解除してください", 409)
-        if st[2] != 3 and not (self.wired and self.wired.up):
-            raise ApiError("Switchとつながっていません", 409)
-        if st[0] == 1:
-            return
-        if who != "app" and self.auto_ok():
-            jpad.allow(True)
-            self.log(who, "おまかせモードで操作を始めました")
-            return
-        raise ApiError("「操作許可」を押してください", 409)
+        if not self.open(st):
+            raise ApiError("Switchとつながっていません。Switchの電源を入れて、「前のSwitchにつなぐ」を押してください" if self.paired() else "まだSwitchとつないでいません", 409)
 
-    def auto_ok(self):
-        o = self.s["auto"]
-        if not o["on"]:
+    def open(self, st):
+        """つながっていれば、いつでも操作できるようにしておく"""
+        if st[0] == 2 or st[2] != 3 and not (self.wired and self.wired.up):
             return False
-        if self.s["used"][0] == today() and self.s["used"][1] >= o["max"] * 60:
-            return False
-        t = now()
-        if not t:
-            return False
-        g = time.gmtime(t + JST)
-        h = "%02d:%02d" % (g[3], g[4])
-        return o["from"] <= h <= o["to"] if o["from"] <= o["to"] else h >= o["from"] or h <= o["to"]
+        if st[0] == 0:
+            jpad.allow(True)
+            self.tune()
+        return True
+
+    def paired(self):
+        return jpad.key() is not None or bool(read(KEY, {"k": ""})["k"])
+
+    def call(self):
+        """前のSwitchを呼ぶ。続けて呼びすぎない"""
+        t = time.ticks_ms()
+        if jpad.state()[2] in (0, 1) and jpad.key() and (not self.t_call or time.ticks_diff(t, self.t_call) > 4000):
+            self.t_call = t
+            jpad.link(2)
+
+    async def ready(self):
+        """操作の前に呼ぶ。切れていたら、前のSwitchにつないでから続ける"""
+        if not jpad or self.s["stop"] or self.wired or self.cut or jpad.state()[2] == 3 or not self.paired():
+            return
+        await self.radio()
+        self.keep_on = True
+        self.lost = 0
+        for _ in range(70):
+            self.call()
+            await asyncio.sleep_ms(100)
+            if jpad.state()[2] == 3:
+                return await asyncio.sleep_ms(300)      # Switchが受け取れるようになるまで、少し待つ
 
     def emergency(self, who="app"):
         if jpad:
@@ -161,7 +182,71 @@ class Main:
 
     # ===== 画面からの操作
     def routes(self):
-        return {"GET /api/pad": (self.get, 2), "POST /api/admin/pad": (self.do, 2)}
+        return {"GET /api/pad": (self.get, 2), "POST /api/admin/pad": (self.do, 2), "WS /api/pad/ws": (self.sock, 2)}
+
+    def live_in(self, b):
+        """画面のボタンとスティック。いま押している全部が、毎回届く。空なら、全部はなす"""
+        keys = b.get("b", ())
+        s = [num(v, -100, 100, "スティック") for v in b.get("s", (0, 0, 0, 0))]
+        if len(s) != 4:
+            raise ApiError("スティックがおかしいです")
+        if not keys and not any(s):
+            if not jpad.state()[8]:         # マクロは止めない
+                jpad.halt()
+                self.tune()
+            return
+        x = 0
+        for v in keys:
+            x |= 1 << pad_lang.BTN[v]
+        if x & pad_lang.SYSTEM and not self.s["home"]:
+            raise ApiError("HOMEと撮影ボタンは、設定で許すと使えます", 409)
+        if self.keep_on and not self.wired and not self.s["stop"] and jpad.state()[2] != 3:
+            self.call()
+        self.gate("app")
+        for i in range(4):
+            s[i] = max(-100, min(100, s[i] * self.s["sens"][i // 2] // 100))
+        if not jpad.live(x, s[0], s[1], s[2], s[3], HOLD):
+            raise ApiError("マクロが動いています", 409)
+
+    async def sock(self, req, uid):
+        if not jpad:
+            raise ApiError("新しい土台に更新すると使えます", 409)
+        if self.socks >= 3:
+            raise ApiError("コントローラーの画面を開きすぎています", 503)
+        return self.talk
+
+    async def talk(self, w):
+        """画面とつなぎっぱなしで話す。1通は {"n": 番号, "b": [ボタン], "s": [スティック]}。返事は番号と、だめだった理由"""
+        self.socks += 1
+        old = None
+        at = 0
+        try:
+            while True:
+                m = json.loads(await w.recv(25))
+                n = m["n"]
+                e = ""
+                if "b" in m:
+                    k = m["b"]
+                    t = time.ticks_ms()
+                    if k != old:                    # まとめて届いても、押してはなすまでがSwitchに伝わるようにする。スティックは待たせない
+                        d = time.ticks_diff(t, at)
+                        if old and 0 <= d < 32:
+                            await asyncio.sleep_ms(32 - d)
+                        old = k
+                        at = time.ticks_ms()
+                    try:
+                        self.live_in(m)
+                        self.owner = w if m["b"] or any(m["s"]) else None
+                    except ApiError as x:
+                        e = x.msg
+                w.send(json.dumps({"n": n, "e": e}).encode())
+                await w.w.drain()
+        except (KeyError, TypeError, AttributeError):
+            raise ValueError("コントローラーの通信の形がおかしいです")
+        finally:
+            self.socks -= 1
+            if self.owner is w:             # 押したまま切れた。すぐつなぎ直してくるので、HOLDの間は待つ
+                self.owner = None
 
     async def get(self, req, uid):
         return self.view()
@@ -174,45 +259,24 @@ class Main:
             return self.view()
         if not jpad:
             raise ApiError("新しい土台に更新すると使えます", 409)
-        if k in ("release", "allow", "link", "again", "wired", "set", "auto", "macro", "macro_del") and not self.a.has_sudo(req):
+        if k in ("release", "link", "wired", "set", "macro", "macro_del") and not self.a.has_sudo(req):
             raise ApiError("sudo", 428)
-        if k == "release":              # 解けるのは、ここだけ。戻る先は「待機」で、許可はもう一度押す
+        if k == "release":              # 解けるのは、ここだけ。止まっていたマクロは、勝手には続けない
             if not self.s["stop"]:
                 return self.view()
             jpad.reset()
             self.s["stop"] = False
             self.save()
             self.log("app", "緊急停止を解除")
-        elif k == "allow":
-            if not jpad.allow(True):
-                raise ApiError("緊急停止中です。先に解除してください", 409)
-            self.tune()
-            self.log("app", "操作許可")
-        elif k == "idle":
-            if jpad.state()[0] == 1:
-                jpad.allow(False)
-            self.now = self.want = None
-            self.log("app", "待機にしました")
         elif k == "halt":
             jpad.halt()
             self.now = self.want = None
             self.tune()
-        elif k == "live":               # 押している間だけ、0.2秒ごとに送られてくる
-            self.gate("app")
-            x = 0
-            for v in b.get("b", []):
-                x |= 1 << pad_lang.BTN[v]
-            if x & pad_lang.SYSTEM and not self.s["home"]:
-                raise ApiError("HOMEと撮影ボタンは、設定で許すと使えます", 409)
-            s = [num(v, -100, 100, "スティック") for v in b.get("s", (0, 0, 0, 0))]
-            if len(s) != 4:
-                raise ApiError("スティックがおかしいです")
-            for i in range(4):
-                s[i] = max(-100, min(100, s[i] * self.s["sens"][i // 2] // 100))
-            if not jpad.live(x, s[0], s[1], s[2], s[3], 500):
-                raise ApiError("マクロが動いています", 409)
+        elif k == "live":               # 専用の通信が使えないときの、予備の道
+            self.live_in(b)
             return {"ok": True}
         elif k == "press":
+            await self.ready()
             self.press(b, "app")
         elif k == "macro":
             self.macro_put(b, "app")
@@ -224,16 +288,24 @@ class Main:
             body, t = self.build(b["x"])
             return {"steps": pad_lang.tell(body), "ms": t, "n": len(body) // 9}
         elif k == "run":
+            await self.ready()
             self.run_macro(b["id"], b.get("loops"), "app")
         elif k == "link":
             await self.radio()
+            on = b.get("on", True)
             self.saved = None
-            if not jpad.link(1 if b.get("on", True) else 0):
+            self.keep_on = False
+            self.cut = not on
+            if not jpad.link(1 if on else 0):
                 raise ApiError("無線の準備ができませんでした。もう一度押してください", 409)
         elif k == "again":
-            await self.radio()
-            if not jpad.link(2):
+            if not self.paired():
                 raise ApiError("前につないだSwitchがありません", 409)
+            await self.radio()
+            self.cut = False
+            self.keep_on = True
+            self.lost = self.t_call = 0
+            self.call()
         elif k == "wired":
             await self.wire(bool(b["on"]))
         elif k == "set":
@@ -247,11 +319,10 @@ class Main:
                 self.s["half"] = num(b["half"], 20, 1000, "連射の間")
             if "home" in b:
                 self.s["home"] = bool(b["home"])
+            if "again" in b:
+                self.s["auto"]["again"] = bool(b["again"])
             self.save()
             self.tune()
-        elif k == "auto":
-            self.s["auto"] = {"on": bool(b.get("on")), "from": clock(b["from"]), "to": clock(b["to"]), "max": num(b["max"], 1, 1440, "1日の合計（分）"), "again": bool(b.get("again"))}
-            self.save()
         else:
             raise ApiError("その操作はありません", 404)
         return self.view()
@@ -302,11 +373,24 @@ class Main:
             jpad.feed()
             s = jpad.state()
             if s[1] != self.last[1] or s[0] != self.last[0]:
-                if s[1] in (1, 2, 3) and s[1] != self.last[1]:
+                if s[1] in (1, 2, 3) and s[1] != self.last[1] and not (s[1] == 3 and self.cut):
                     self.log("app", WHY[s[1]])
                     if self.now:
                         self.note = "「%s」の途中で止まりました" % self.now[0]
                 self.last = (s[0], s[1])
+            if s[2] == 3:
+                if self.lost:
+                    self.log("app", "Switchとつながり直しました")
+                self.lost = 0
+                self.keep_on = True
+            elif self.keep_on and not self.wired:
+                self.lost += 1
+                if self.lost > TRY:
+                    self.keep_on = False
+                    self.lost = 0
+                    self.log("app", "Switchが見つからないので、呼ぶのをやめました")
+                else:
+                    self.call()
             if self.now and not s[8]:
                 n, _, _, who, _ = self.now
                 if s[1] == 4:
@@ -316,30 +400,20 @@ class Main:
                 self.tune()
             if s[8] or s[2]:
                 self.a.used()           # 操作中は、おやすみに入らない
-            if self.s["auto"]["on"] and s[8]:
-                u = self.s["used"]
-                if u[0] != today():
-                    self.s["used"] = u = [today(), 0]
-                u[1] += 1
-                if u[1] % 60 == 0:
-                    self.save()
-                if u[1] >= self.s["auto"]["max"] * 60 and self.now and self.now[3] != "app":
-                    jpad.allow(False)
-                    self.now = self.want = None
-                    self.log("plan", "今日の合計の時間になったので、止めました")
             k = jpad.key()
             if s[2] == 3 and k and k != self.saved:
                 self.saved = k
                 x = binascii.hexlify(k).decode()
                 if read(KEY, {"k": ""})["k"] != x:
                     write(KEY, {"k": x})
+            self.open(jpad.state())
             self.timer()
             await asyncio.sleep(1)
 
     def timer(self):
-        """時刻の予約と、やり直し。どちらも、おまかせモードとその設定がオンのときだけ"""
+        """時刻の予約と、やり直し。予約は、時刻を入れたマクロだけ。やり直しは、設定でオンにしたときだけ"""
         t = now()
-        if not t or not self.auto_ok() or self.now or self.s["stop"]:
+        if not t or self.now or self.s["stop"]:
             self.seen = (t + JST) // 60 if t else None
             return
         n = (t + JST) // 60
@@ -411,22 +485,24 @@ class Main:
     def brief(self):
         """どの画面にも出す分"""
         s = jpad.state() if jpad else (0, 0, 0)
+        if jpad and s[0] == 0 and self.open(s):
+            s = jpad.state()
         return {"m": 2 if self.s["stop"] else s[0], "l": 3 if self.wired and self.wired.up else s[2], "r": self.now[0] if self.now else None}
 
     def view(self):
         s = self.s
-        o = {"base": bool(jpad), "stop": s["stop"], "macros": s["macros"], "sens": s["sens"], "turbo": s["turbo"], "half": s["half"], "home": s["home"], "auto": s["auto"],
-             "used": s["used"][1] // 60 if s["used"][0] == today() else 0, "hist": self.hist[-30:], "note": self.note}
+        o = {"base": bool(jpad), "stop": s["stop"], "macros": s["macros"], "sens": s["sens"], "turbo": s["turbo"], "half": s["half"], "home": s["home"], "again": s["auto"]["again"], "hist": self.hist[-30:], "note": self.note}
         if not jpad:
-            o.update({"mode": "緊急停止" if s["stop"] else "待機", "m": 2 if s["stop"] else 0, "link": "使えません", "l": 0, "why": "", "run": None, "b": [], "s": (0, 0, 0, 0), "wired": False, "paired": False, "sent": 0, "player": 0})
+            o.update({"mode": "緊急停止" if s["stop"] else "つないでいません", "m": 2 if s["stop"] else 0, "link": "使えません", "l": 0, "why": "", "run": None, "b": [], "s": (0, 0, 0, 0), "wired": False, "paired": False, "sent": 0, "player": 0})
             return o
+        self.open(jpad.state())
         x = jpad.state()
         run = None
         if self.now and x[8]:
             run = {"n": self.now[0], "left": x[10], "loops": self.now[1], "sec": max(0, (self.now[2] - time.ticks_diff(time.ticks_ms(), self.now[4])) // 1000)}
         w = self.wired
-        o.update({"m": x[0], "mode": ("待機", "操作許可", "緊急停止")[x[0]], "l": 3 if w and w.up else x[2], "link": ("有線でつながっています" if w.up else "ケーブルを待っています") if w else ("つないでいません", "Switchを待っています", "つないでいます", "つながっています")[x[2]],
-                  "why": WHY[x[1]], "run": run, "b": [k for k, n in pad_lang.BTN.items() if x[6] >> n & 1], "s": x[7], "wired": bool(w), "paired": jpad.key() is not None or bool(read(KEY, {"k": ""})["k"]), "sent": w.n if w else x[4], "player": x[5]})
+        o.update({"m": x[0], "mode": ("つないでいません", "操作できます", "緊急停止")[x[0]], "l": 3 if w and w.up else x[2], "link": ("有線でつながっています" if w.up else "ケーブルを待っています") if w else ("つないでいません", "Switchを待っています", "つないでいます", "つながっています")[x[2]],
+                  "why": WHY[x[1]], "run": run, "b": [k for k, n in pad_lang.BTN.items() if x[6] >> n & 1], "s": x[7], "wired": bool(w), "paired": self.paired(), "sent": w.n if w else x[4], "player": x[5]})
         return o
 
     def stop(self):

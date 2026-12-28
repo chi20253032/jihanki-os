@@ -1,10 +1,10 @@
 // 中継所。Claude ──MCP──▶ ここ ──WebSocket──▶ 自販機のPico（つなぐのは、いつもPicoから）
 // ・合言葉はどこにも保存しない。命令ごとに、合言葉で署名してPicoへ渡す。Picoは署名が合うものだけを動かす
-// ・緊急停止の解除、操作許可、設定、商品を出すことは、ここには用意していない
+// ・緊急停止の解除、設定、商品を出すことは、ここには用意していない
 import { DurableObject } from 'cloudflare:workers';
 
 const KEY = /^[0-9a-f]{48}$/, ROOM = /^[0-9a-f]{64}$/;
-const WAIT = 12000;                 // Picoの返事を待つ時間
+const WAIT = 15000;                 // Picoの返事を待つ時間
 const enc = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 const sha = async s => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
@@ -22,14 +22,14 @@ const tool = (name, description, properties = {}, required = [], read = false) =
 const times = { type: 'integer', minimum: 1, maximum: 1000, description: 'くり返す回数。書かなければ1回' };
 const text = { type: 'string', maxLength: 4000, description: 'マクロの言葉で書いた手順' };
 const TOOLS = [
-  tool('state', 'コントローラーの様子を見る。状態（待機・操作許可・緊急停止）、Switchとの接続、いま動いているマクロ、最近の履歴。操作の前に、まずこれを見る。「待機」のときは、人がアプリで「操作許可」を押すまで操作できない。緊急停止は、人がアプリでしか解けない。', {}, [], true),
+  tool('state', 'コントローラーの様子を見る。状態（つないでいません・操作できます・緊急停止）、Switchとの接続、いま動いているマクロ、最近の履歴。操作の前に、まずこれを見る。Switchとつながっていれば、いつでも操作できる。切れているときに操作すると、前のSwitchを呼んでから動かす。緊急停止は、人がアプリでしか解けない。', {}, [], true),
   tool('press', 'ボタンを押す、またはスティックをたおす。' + NOTE, { keys: { type: 'string', maxLength: 60, description: '例: A、L+A、l(0,100)（左スティックを上へ）' }, sec: { type: 'number', minimum: 0.02, maximum: 60, description: '押している秒数。書かなければ0.1' }, times, gap: { type: 'number', minimum: 0.02, maximum: 60, description: '回数が2以上のとき、間の秒数' } }, ['keys']),
   tool('play', '手順をその場で1つ動かす（保存しない）。すぐに返事が来て、操作はそのあと続く。進み具合は state で見る。' + NOTE + '\n' + LANG, { text, times }, ['text']),
   tool('try_macro', '手順を動かさずに確かめる。書きまちがいと、かかる秒数が分かる。\n' + LANG, { text }, ['text'], true),
   tool('save_macro', '手順に名前を付けて自販機に保存する。同じ名前なら上書き。保存しても動かない。\n' + LANG, { name: { type: 'string', maxLength: 20 }, text, times }, ['name', 'text']),
   tool('list_macros', '保存してあるマクロの一覧と中身。', {}, [], true),
   tool('run_macro', '保存したマクロを動かす。初めてのマクロは、まず1回だけにして、人に結果を聞く。' + NOTE, { name: { type: 'string', maxLength: 20 }, times }, ['name']),
-  tool('halt', '動いているマクロをやめて、ボタンを全部はなす。操作許可は残る。'),
+  tool('halt', '動いているマクロをやめて、ボタンを全部はなす。'),
   tool('emergency_stop', '緊急停止。すぐに全部はなして、人がアプリで解除するまで何も受け付けなくする。人に「止めて」と強く言われたとき、危ないと思ったときに使う。'),
 ];
 const DO = { state: 'state', press: 'press', play: 'play', try_macro: 'try', save_macro: 'save', list_macros: 'macros', run_macro: 'run', halt: 'halt', emergency_stop: 'stop' };

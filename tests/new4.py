@@ -57,22 +57,30 @@ with sync_playwright() as pw:
             if a.query_selector("#back"): a.click("#back")
             else: a.click('nav button[data-v="admin"]')
         a.wait_for_selector("#home"); a.wait_for_timeout(900); a.click('.app[data-a="%s"]' % k); a.wait_for_timeout(1000)
-    app("pad"); has(a, "つないでいません"); ok(a.query_selector("#estop") is None, "使っていない間は、緊急停止を出しっぱなしにしない"); a.click("#lk1"); pw1(); a.wait_for_selector("#pa"); ok(a.is_visible("#estop") and not a.is_visible("#p3"), "つながると、緊急停止が出る。許可の前はボタンを出さない")
+    app("pad"); has(a, "つないでいません"); ok(a.query_selector("#estop") is None, "使っていない間は、緊急停止を出しっぱなしにしない"); a.click("#lk1"); pw1(); a.wait_for_selector("#p3:not([hidden])", timeout=20000); ok(a.is_visible("#estop") and "操作できます" in a.inner_text("#p1") and not a.query_selector("#pa"), "つながると、すぐ操作できる。許可のボタンは無い")
     ok(c.evaluate("async()=>(await(await fetch('/api/state')).json()).pad") is None and c.query_selector("#estop") is None, "一般の人の画面には出ない")
-    a.click("#pa"); a.wait_for_selector("#p3:not([hidden])"); a.wait_for_timeout(1200); a.screenshot(path=SHOT / "pad.png")
+    a.wait_for_function("()=>/通信の遅れ/.test(document.querySelector('#pms').textContent)"); print("  ", a.inner_text("#pms")); a.wait_for_timeout(800); a.screenshot(path=SHOT / "pad.png")
     def down(q): x = a.locator(q).bounding_box(); a.mouse.move(x["x"] + x["width"] / 2, x["y"] + x["height"] / 2); a.mouse.down(); return x
     down('.pb[data-k="A"]'); ok(until(lambda: "A" in V()["b"]), "Aをさわると、Aが押される"); a.wait_for_timeout(1500); ok("A" in V()["b"], "さわっている間は、ずっと押す"); a.mouse.up(); ok(until(lambda: V()["b"] == []) and V()["m"] == 1, "はなすと、はなれる。許可は残る")
     x = down('.stk[data-s="0"]'); a.mouse.move(x["x"] + x["width"] - 6, x["y"] + x["height"] / 2, steps=4); ok(until(lambda: V()["s"][0] >= 95 and abs(V()["s"][1]) < 15), "スティックを右へ"); a.mouse.up(); ok(until(lambda: V()["s"] == [0, 0, 0, 0]), "はなすと、真ん中へ戻る")
-    n = V()["hist"]; a.evaluate("()=>{const b=document.querySelector('.pb[data-k=B]'),o=t=>b.dispatchEvent(new PointerEvent(t,{pointerId:9,bubbles:true}));window.sent=[];const f=window.fetch;window.fetch=(u,o)=>{if(o&&o.body)sent.push(o.body);return f(u,o)};o('pointerdown');o('pointerup')}"); a.wait_for_timeout(700); s = a.evaluate("sent"); ok(any('"B"' in x for x in s) and '"halt"' in s[-1], "一瞬さわっただけでも、1回届く")
-    down('.pb[data-k="A"]'); until(lambda: "A" in V()["b"]); a.context.set_offline(True); ok(until(lambda: V()["b"] == [] and V()["m"] == 0, 4), "通信が切れると、自販機の方ではなして待機に戻る"); a.mouse.up(); a.context.set_offline(False); a.wait_for_selector("#pa", timeout=20000)
+    n = V()["sent"]; a.evaluate("()=>{const b=document.querySelector('.pb[data-k=B]'),o=t=>b.dispatchEvent(new PointerEvent(t,{pointerId:9,bubbles:true}));o('pointerdown');o('pointerup')}"); S = set()
+    for _ in range(120): S |= set(call("GET", "/api/pad", sid=A)["b"])
+    ok("B" in S and V()["b"] == [], "一瞬さわっただけでも、届いて、はなれる")
+    # 画面が重くて止まっても、押したまま
+    down('.pb[data-k="A"]'); until(lambda: "A" in V()["b"]); a.evaluate("()=>{const e=performance.now()+1800;while(performance.now()<e);}"); ok("A" in V()["b"] and V()["m"] == 1, "画面が1.8秒固まっても、途切れない"); a.mouse.up(); ok(until(lambda: V()["b"] == []), "はなすと、はなれる")
+    # 自販機ごと再起動しても、画面はそのまま使える
+    P.kill(); P.boot(); call("POST", "/api/admin/pad", {"do": "again"}, A); ok(until(lambda: V()["l"] == 3), "もう一度つなぐ"); a.wait_for_selector("#p3:not([hidden])", timeout=30000); a.wait_for_function("()=>/通信の遅れ|つながりました/.test(document.querySelector('#pms').textContent)", timeout=30000); down('.pb[data-k="A"]'); ok(until(lambda: "A" in V()["b"]), "自販機が再起動しても、画面が自分でつなぎ直す"); a.mouse.up(); until(lambda: V()["b"] == [])
+    # 専用の通信がふさがれていても、予備で動く
+    g = a.context.new_page(); g.errs = []; g.on("pageerror", lambda e: g.errs.append(str(e))); g.add_init_script("const W=Worker;window.Worker=function(){throw 0}"); g.goto("http://127.0.0.1:%d/" % PORT); g.wait_for_selector("#hold"); g.wait_for_timeout(2500); g.click('nav button[data-v="admin"]'); g.wait_for_selector("#home"); g.wait_for_timeout(900); g.click('.app[data-a="pad"]'); g.wait_for_selector("#p3:not([hidden])"); g.wait_for_timeout(900); x = g.locator('.pb[data-k="X"]').bounding_box(); g.mouse.move(x["x"] + 20, x["y"] + 20); g.mouse.down(); ok(until(lambda: "X" in V()["b"]), "専用の通信が使えなくても、予備で動く"); g.mouse.up(); ok(until(lambda: V()["b"] == []) and not g.errs, "予備でも、はなれる"); g.close(); a.bring_to_front()
+    a.evaluate("async()=>{const s=await(await fetch('/api/state')).json();await fetch('/api/admin/sudo',{method:'POST',headers:{'X-Jihanki':s.token},body:JSON.stringify({pw:'secret1'})})}")      # 再起動で、パスワードの確認も消えている
     # マクロ
     a.click("#mn"); a.fill("#mf [name=n]", "ためし"); a.fill("#mf [name=x]", "Z 1"); a.click("#mtry"); a.wait_for_function("()=>document.querySelector('#mf .err').textContent.includes('1行目')"); ok(True, "まちがいの行を教える"); a.fill("#mf [name=x]", ""); a.click('#dlg [data-i="7"]'); a.click("#mtry"); a.wait_for_selector("#mt0 li"); a.screenshot(path=SHOT / "macro.png"); a.click("#mf button:not([type])"); has(a, "ためし"); ok(V()["macros"][0]["n"] == "ためし" and V()["run"] is None, "確かめてから保存する。保存しただけでは動かない")
-    a.click("#pa"); a.wait_for_selector("[data-r]:not([disabled])"); a.click("[data-r]"); ok(until(lambda: any("ためし" in h["m"] for h in V()["hist"])), "ボタンで動かす")
+    a.wait_for_selector("[data-r]:not([disabled])"); a.click("[data-r]"); ok(until(lambda: any("ためし" in h["m"] for h in V()["hist"])), "ボタンで動かす")
     a.wait_for_function("()=>!document.querySelector('#ph')"); a.click("#p5 summary >> nth=0"); a.click('[data-tb="A"]'); ok(until(lambda: V()["turbo"] == ["A"]), "連射を選ぶ"); a.wait_for_timeout(1500); ok(a.is_visible('[data-tb="A"]'), "設定の折りたたみが、勝手に閉じない"); a.click('[data-tb="A"]')
     # 緊急停止
     a.click('nav button[data-v="shop"]'); a.wait_for_timeout(900); a.screenshot(path=SHOT / "es.png"); ok(a.is_visible("#estop"), "自販機の画面にも、緊急停止がある"); a.click("#estop"); ok(until(lambda: V()["stop"]), "どの画面からでも止まる。確認もパスワードもいらない"); a.click("#estop"); a.wait_for_selector("#pr")
-    a.click("#pr"); a.wait_for_timeout(600); ok(V()["stop"] and not a.query_selector("dialog[open]"), "軽くさわっただけでは解けない"); a.wait_for_timeout(500); down("#pr"); a.wait_for_timeout(1800); a.mouse.up(); pw1(); ok(until(lambda: not V()["stop"]) and V()["m"] == 0, "長押しとパスワードで、待機に戻る")
-    a.wait_for_selector("#pa"); a.click("#pa"); a.wait_for_selector("#pi"); a.keyboard.press("Escape"); a.wait_for_timeout(150); a.keyboard.press("Escape"); ok(until(lambda: V()["stop"]), "Escを2回でも止まる"); call("POST", "/api/admin/pad", {"do": "release"}, A); call("POST", "/api/admin/pad", {"do": "allow"}, A)
+    a.click("#pr"); a.wait_for_timeout(600); ok(V()["stop"] and not a.query_selector("dialog[open]"), "軽くさわっただけでは解けない"); a.wait_for_timeout(500); down("#pr"); a.wait_for_timeout(1800); a.mouse.up(); pw1(); ok(until(lambda: not V()["stop"]) and V()["m"] == 1, "長押しとパスワードで解ける。すぐ操作できる")
+    a.wait_for_selector("#p3:not([hidden])"); a.keyboard.press("Escape"); a.wait_for_timeout(150); a.keyboard.press("Escape"); ok(until(lambda: V()["stop"]), "Escを2回でも止まる"); call("POST", "/api/admin/pad", {"do": "release"}, A)
     # AI
     def say(g, t):
         if not g.query_selector("#cf"): g.click('nav button[data-v="ai"]'); g.wait_for_selector("#cf"); g.wait_for_timeout(800)

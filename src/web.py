@@ -1,6 +1,8 @@
 # Webサーバー
 import asyncio
+import binascii
 import gc
+import hashlib
 import json
 import os
 
@@ -116,6 +118,51 @@ class Probe:
         return ("self", 0)
 
 
+class Sock:
+    """つなぎっぱなしの通信（WebSocket）。1回ごとにつなぎ直さないので、遅れが小さい"""
+
+    def __init__(self, r, w, raw):
+        self.r = r
+        self.w = w
+        self.buf = bytes(raw)
+
+    async def _need(self, n, wait):
+        while len(self.buf) < n:
+            c = await asyncio.wait_for(self.r.read(512), wait)
+            if not c:
+                raise EOFError
+            self.buf += c
+
+    async def recv(self, wait):
+        """1通ぶんの中身。切れたら EOFError"""
+        while True:
+            await self._need(2, wait)
+            op = self.buf[0] & 15
+            n = self.buf[1] & 127
+            if n == 126 and self.buf[1] & 128:      # 126〜1000バイト
+                await self._need(4, 5)
+                n = self.buf[2] << 8 | self.buf[3]
+                self.buf = bytes((self.buf[0], 128)) + self.buf[4:]
+            if n > 1000 or not self.buf[1] & 128:
+                raise ValueError("通信の形がおかしいです")
+            await self._need(6 + n, 5)
+            m = self.buf[2:6]
+            d = bytearray(self.buf[6:6 + n])
+            self.buf = self.buf[6 + n:]
+            for i in range(n):
+                d[i] ^= m[i & 3]
+            if op == 8:
+                raise EOFError
+            if op == 9:
+                self.send(d, 10)
+            if op in (1, 2):
+                return d
+
+    def send(self, d, op=1):
+        n = len(d)
+        self.w.write((bytes((128 | op, n)) if n < 126 else bytes((128 | op, 126, n >> 8, n & 255))) + d)
+
+
 class Server:
     def __init__(self, dispatch, root, log, page="index", catch=False):
         self.dispatch = dispatch
@@ -200,6 +247,8 @@ class Server:
                 return await w.drain()
             w.write(b"HTTP/1.1 302 Found\r\nLocation: http://" + (HOST.encode() + b"/" if done else b"192.168.4.1/login") + b"\r\nCache-Control: no-store\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             return await w.drain()
+        if req.headers.get("upgrade", "").lower() == "websocket":
+            return await self._sock(req, r, w, raw)
         size = int(req.headers.get("content-length", "0"))
         if size < 0 or size > 4096 and not (size <= 60_000 and self.big and self.big(req)):
             return await self._json(w, 400, {"error": "送った内容が大きすぎます"})
@@ -245,6 +294,26 @@ class Server:
         if isinstance(out, Send):
             return await self._send(req, w, out)
         await self._json(w, status, out, req.cookie, req.path == "/api/hello")
+
+    async def _sock(self, req, r, w, raw):
+        """つなぎっぱなしにする前に、同じ画面から来たか、だれが来たかを、ふつうの操作と同じように確かめる"""
+        o = req.headers.get("origin", "")
+        if req.method != "GET" or o.split("://")[-1] != req.headers.get("host", "?") or req.query.get("t") != self.token:
+            return await self._json(w, 403, {"error": "この画面からは操作できません"})
+        req.method = "WS"
+        req.body = {}
+        try:
+            talk = await self.dispatch(req)
+        except ApiError as e:
+            return await self._json(w, e.status, {"error": e.msg})
+        k = hashlib.sha1((req.headers.get("sec-websocket-key", "") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        try:
+            w.s.setsockopt(6, 1, 1)     # 小さい返事も、ためずにすぐ送る
+        except (OSError, AttributeError, ValueError):
+            pass
+        w.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + binascii.b2a_base64(k).strip() + b"\r\n\r\n")
+        await w.drain()
+        await talk(Sock(r, w, raw))
 
     async def _send(self, req, w, x):
         tag = '"%s"' % x.tag
