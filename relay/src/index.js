@@ -7,7 +7,7 @@ import PAGE_HTML from './screen.html';
 import VISION from './vision.txt';
 import RULES from './rules.txt';
 
-const VER = '1.3.8';          // 変わったら、開いているページが自分で読み直す
+const VER = '1.3.9';          // 変わったら、開いているページが自分で読み直す
 const SCREEN = PAGE_HTML.replace('/*VISION*/', () => VISION).replace('__VER__', VER);
 
 const KEY = /^[0-9a-f]{48}$/, ROOM = /^[0-9a-f]{64}$/, EYE = /^[\w-]{24}$/;
@@ -117,7 +117,7 @@ async function smart(m, room, eye, key) {
     const P = a.to ? (await eye.places())[a.to] : null, to = P || (Array.isArray(a.at) && a.at.every(Number.isFinite) ? a.at : null);
     if (!to) return say(a.to ? `「${a.to}」はまだ覚えていません` : '行き先を書いてください', true);
     // 1回の命令は、次の曲がり角までで自然に止まる長さにする。返事が遅れても、行きすぎない
-    let r = await ask('nav', { start: true, to }), lost = 0, err = 0, n = 0, late = 0.25, go = null, mv = { at: Date.now(), pos: r.pos || [0, 0] }, busy = 0;
+    let r = await ask('nav', { start: true, to }), lost = 0, err = 0, n = 0, late = 0.25, go = null, mv = fresh(r.pos);
     const log = [];
     for (;;) {
       if (r.done) { if (!go) break; await sleep(0.35); go = null; r = await ask('nav', { to }); if (r.done) break; continue; }     // 止まってから、もう一度確かめる
@@ -126,13 +126,15 @@ async function smart(m, room, eye, key) {
       if (r.e || r.lost) { if (++lost > 12) { await stop(); return say({ ok: false, why: r.e || '地図が見えなくなりました', what: r.what }); } if (lost === 3) await stop(); await sleep(0.25); }
       else {
         lost = 0; const now = Date.now(), [x, y] = r.dir, on = go && now < go.end, last = r.d < 2.6;
-        if (now - mv.at > 850) { stuck = busy > 500 && Math.hypot(r.pos[0] - mv.pos[0], r.pos[1] - mv.pos[1]) < 0.45; mv = { at: now, pos: r.pos }; busy = 0; }
+        if (on) { const dt = Math.min(0.6, (now - mv.t) / 1000); mv.x += go.x * 3.7 * dt; mv.y -= go.y * 3.7 * dt; } mv.t = now;
+        const want = Math.hypot(mv.x, mv.y);              // 進むはずだった向きに、進めているか。横にすべっているだけなら、当たっている
+        if (now - mv.at > 850 && want > 1.3) { stuck = ((r.pos[0] - mv.pos[0]) * mv.x + (r.pos[1] - mv.pos[1]) * mv.y) / (want * want) < 0.25; mv = fresh(r.pos); } else if (now - mv.at > 2500) mv = fresh(r.pos);
         const turn = !on || go.x * x + go.y * y < 0.97;
         if (!stuck && (turn || go.end - now < late * 1000 + 200)) {
           const k = last ? 70 : 100, t = last ? Math.max(0.07, Math.min(0.32, r.d / 6)) : Math.max(0.35, Math.min(1.6, r.len / 3.7 + 0.2));      // ゆっくり寄せるのは、着く直前だけ
           const t0 = Date.now(), p = await play(`l(${Math.round(x * k)},${Math.round(y * k)}) ${t.toFixed(2)}`), t1 = Date.now();
           if (p.e) { if (++err > 3) return say({ ok: false, why: p.e }); await sleep(0.3); }
-          else { err = 0; n++; late = late * 0.7 + Math.min(1, (t1 - t0) / 1000) * 0.3; busy += (go ? Math.min(t1, go.end) - go.at : 0); go = { x, y, at: t1, end: t1 + t * 1000 }; log.push(r.pos.map(Math.round).join(',')); if (last) { await sleep(t + 0.33); go = null; mv = { at: Date.now(), pos: r.pos }; } }
+          else { err = 0; n++; late = late * 0.7 + Math.min(1, (t1 - t0) / 1000) * 0.3; go = { x, y, at: t1, end: t1 + t * 1000 }; log.push(r.pos.map(Math.round).join(',')); if (last) { await sleep(t + 0.33); go = null; mv = fresh(r.pos); } }
         } else await sleep(0.08);
       }
       if (Date.now() > end) { await stop(); return say({ ok: false, why: 'まだ途中です。もう一度 go を呼ぶと続きを歩きます', pos: r.pos, left: Math.round(r.d || 0), way: log.slice(-12) }); }
@@ -142,8 +144,12 @@ async function smart(m, room, eye, key) {
     }
     await stop();
     if (!a.enter) return say({ ok: true, pos: r.pos, moves: n, late: +late.toFixed(2) });
-    for (const dx of [0, 0.7, -0.7]) {
-      if (dx) { await ask('nav', { start: true, to: [to[0] + dx, to[1]] }).then(async q => { if (q.dir) { await play(`l(${Math.round(q.dir[0] * 60)},${Math.round(q.dir[1] * 60)}) 0.2`); await sleep(0.5); } }); }
+    for (const dx of [0, 0, 0.7, -0.7]) {
+      for (let k = 0; k < 3; k++) {                       // 扉のまん中に合わせる
+        const q = await ask('see'); if (!q.pos) break;
+        const ex = to[0] + dx - q.pos[0]; if (Math.abs(ex) < 0.4) break;
+        await play(`l(${ex > 0 ? 65 : -65},0) ${Math.max(0.08, Math.min(0.3, Math.abs(ex) / 5)).toFixed(2)}`); await sleep(0.55 + late);
+      }
       const p = await play('l(0,100) 0.7; wait 0.15; A 0.1'); if (p.e) return say(p.e, true);
       const x = await wait('読み込み|文の途中|文の終わり|選択肢', 3.5, 1);
       if (x.what === '読み込み') { const y = await wait('shown', 15, 6); return say({ ok: y.ok, inside: true, what: y.what }); }
@@ -177,6 +183,7 @@ async function smart(m, room, eye, key) {
   }
   return say({ ok: false, why: '選べませんでした' }, true);
 }
+const fresh = p => ({ at: Date.now(), t: Date.now(), pos: p || [0, 0], x: 0, y: 0 });
 const SMART = ['see', 'go', 'leave', 'talk', 'choose', 'island', 'places', 'rules', 'check'];
 
 async function rpc(m, room, eye, key) {

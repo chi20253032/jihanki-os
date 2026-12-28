@@ -112,10 +112,15 @@ jobs:
         include:
           - tests: screen walk
           - tests: new4
-          - tests: ui-1
+          - tests: ui-1a
+          - tests: ui-1b
           - tests: ui-2
           - tests: ui-3a
           - tests: ui-3b
+          - tests: ui-3c
+          - tests: ui-3d
+          - tests: ui-3e
+          - tests: ui-3f
           - tests: ui-4
     steps:
       - uses: actions/checkout@v4

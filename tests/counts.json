@@ -16,10 +16,15 @@
  "seven-custom": 95,
  "six": 42,
  "six-custom": 42,
- "ui-1": 8,
+ "ui-1a": 3,
+ "ui-1b": 4,
  "ui-2": 5,
  "ui-3a": 2,
  "ui-3b": 2,
+ "ui-3c": 2,
+ "ui-3d": 2,
+ "ui-3e": 2,
+ "ui-3f": 2,
  "ui-4": 2,
- "walk": 0
+ "walk": 20
 }

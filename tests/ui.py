@@ -5,12 +5,12 @@ import json, os, pathlib, shutil, sys, tempfile, time
 import run
 from run import call, ok, release
 from playwright.sync_api import sync_playwright
-run.PORT = PORT = int(os.environ.get("PORT", 8350)); PART = {int(x) for x in os.environ.get("UI_PART", "1,2,3,4").split(",")}; PG, OF = (int(x) for x in os.environ.get("UI_PAGES", "0/1").split("/"))
+run.PORT = PORT = int(os.environ.get("PORT", 8350)); PART = {int(x) for x in os.environ.get("UI_PART", "1,2,3,4").split(",")}; HALF = os.environ.get("UI_HALF", "ab"); PG, OF = (int(x) for x in os.environ.get("UI_PAGES", "0/1").split("/"))
 SHOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp())
 t = pathlib.Path(tempfile.mkdtemp()); d = t / "pico"; (d / "mock").mkdir(parents=True); (d / "data").mkdir()
 for k, v in run.MOCK.items(): (d / "mock" / k).write_text(v)
 shutil.copy(run.ROOT / "main.py", d); release.make_slot(d / "slot_a", 1); (d / "slot_a/relay_engine.mpy").unlink(); (d / "slot_a/ok").write_text("1")
-(d / "data/config.json").write_text(json.dumps({"wifi_ssid": "x", "wifi_pass": "x", "update_key": run.KEY, "setup_code": "123456", "port": PORT, "guest_dns": PORT + 2, "health_wait": 1, "notice": 6, "test": True}))
+(d / "data/config.json").write_text(json.dumps({"wifi_ssid": "x", "wifi_pass": "x", "update_key": run.KEY, "setup_code": "123456", "port": PORT, "guest_dns": PORT + 2, "health_wait": 1, "notice": int(os.environ.get("NOTICE", 6)), "test": True}))
 import atexit
 P = run.Pico(d); atexit.register(lambda: P.p.poll() is None and P.kill()); P.boot()
 A = call("POST", "/api/register", {"name": "おや", "pw": "secret1", "code": "123456"})["_sid"]
@@ -39,19 +39,21 @@ with sync_playwright() as pw:
         try: _has(g, s, ms)
         except Exception: print("--- 無い:", s, "/", g.inner_text("body")[:500].replace("\n", "|"), "/", g.evaluate("[document.querySelector('#toast').textContent,document.querySelector('#got').innerText,localStorage.rsv||'',JSON.stringify(window.P||0)]"), sold(), getattr(g, "errs", "")); raise
     a, c = user("おや", "secret1"), user("こども", "secret2")
-    if 1 in PART:       # 再起動と予約
+    if 1 in PART and "a" in HALF:       # 再起動と予約
         off(); has(a, "もうすぐ再起動します"); has(c, "もうすぐ再起動します"); ok(True, "再起動の前に、開いている全員に知らせる")
         hold(a); has(a, "予約しました"); P.p.wait(30); has(c, "再起動しています"); has(c, "あと"); hold(c); has(c, "予約:"); has(a, "再起動しています"); a.wait_for_timeout(700); a.screenshot(path=SHOT / "away.png"); ok(sold() == 0, "再起動中も予約できる")
         P.boot(); has(a, "が出ます"); a.wait_for_timeout(300); a.screenshot(path=SHOT / "count.png"); done(a); done(c)
         ok(sold() == 1 and stock() == 0, "最後の1本を2人が予約しても、出るのは1本だけ")
         ok(all(g.evaluate("localStorage.rsv===undefined") for g in (a, c)), "どちらの予約も片づく")
+    if 1 in PART and "b" in HALF:       # 急に止まったとき、取り消し、古い予約
+        Z = sold()
         put(5); a.wait_for_timeout(9000)
-        P.kill(); has(a, "つなぎ直しています"); a.screenshot(path=SHOT / "lost.png"); hold(a); has(a, "予約:"); ctx = a.context; a.close(); P.boot(); a = ctx.new_page(); a.errs = []; a.on("pageerror", lambda e: a.errs.append(str(e))); a.goto("http://127.0.0.1:%d/" % PORT); has(a, "が出ます"); done(a); ok(sold() == 2 and stock() == 4, "急に止まっても、画面を開き直しても、1本だけ出る")
-        off(); has(a, "もうすぐ"); a.wait_for_timeout(300); hold(a); has(a, "予約:"); a.click("#rx"); P.p.wait(30); P.boot(); a.wait_for_timeout(9000); ok(sold() == 2, "取り消した予約は出ない")
-        off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); P.p.wait(30); P.boot(); a.wait_for_function("()=>{const b=document.querySelector('#got button');if(b&&!document.querySelector('#got').hidden&&b.textContent==='やめる'){b.click();return true}}", polling=50); done(a); a.wait_for_timeout(4000); ok(sold() == 2, "数えている間に「やめる」で止まる")
-        off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); a.evaluate("()=>{const r=JSON.parse(localStorage.rsv);r.at-=11*60e3;localStorage.rsv=JSON.stringify(r)}"); P.p.wait(30); P.boot(); done(a); ok(sold() == 2 and a.evaluate("localStorage.rsv===undefined"), "10分たった予約は出ない")
+        P.kill(); has(a, "つなぎ直しています"); a.screenshot(path=SHOT / "lost.png"); hold(a); has(a, "予約:"); ctx = a.context; a.close(); P.boot(); a = ctx.new_page(); a.errs = []; a.on("pageerror", lambda e: a.errs.append(str(e))); a.goto("http://127.0.0.1:%d/" % PORT); has(a, "が出ます"); done(a); ok(sold() == Z + 1 and stock() == 4, "急に止まっても、画面を開き直しても、1本だけ出る")
+        off(); has(a, "もうすぐ"); a.wait_for_timeout(300); hold(a); has(a, "予約:"); a.click("#rx"); P.p.wait(30); P.boot(); a.wait_for_timeout(9000); ok(sold() == Z + 1, "取り消した予約は出ない")
+        off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); P.p.wait(30); P.boot(); a.wait_for_function("()=>{const b=document.querySelector('#got button');if(b&&!document.querySelector('#got').hidden&&b.textContent==='やめる'){b.click();return true}}", polling=50); done(a); a.wait_for_timeout(4000); ok(sold() == Z + 1, "数えている間に「やめる」で止まる")
+        off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); a.evaluate("()=>{const r=JSON.parse(localStorage.rsv);r.at-=11*60e3;localStorage.rsv=JSON.stringify(r)}"); P.p.wait(30); P.boot(); done(a); ok(sold() == Z + 1 and a.evaluate("localStorage.rsv===undefined"), "10分たった予約は出ない")
     if 2 in PART:       # 予約のあとしまつと、ふつうの購入
-        if 1 not in PART: put(4)
+        if 1 not in PART or "b" not in HALF: put(4)
         ctx = a.context; Z = sold()      # ここまでに出た本数
         # 予約が消えたあと、自販機の様子が何も変わらなくても、ボタンはまた押せる
         a.wait_for_timeout(9000); a.evaluate("()=>{localStorage.rsv=JSON.stringify({i:0,p:'x',price:0,uid:'x',at:Date.now()-11*60e3,rid:'old',sent:false})}"); a.reload(); a.wait_for_selector("#hold"); a.wait_for_function("()=>localStorage.rsv===undefined", timeout=20000); a.wait_for_timeout(1500)
