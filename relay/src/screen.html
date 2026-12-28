@@ -99,12 +99,13 @@ const Q={
  async nav(q){const o=await look1(),N=NAV,t=Date.now(),W=VISION.GW;if(q.start){N.to=q.to;N.fails=0;N.dir=null;N.marks=(N.marks||[]).filter(m=>t-m[0]<120000)}
   if(!o.p)return{lost:true,what:o.sc.what};const p=[o.p.x,o.p.y],d=Math.hypot(N.to[0]-p[0],N.to[1]-p[1]);
   if(d<(q.near||.65))return{done:true,pos:p,d};
-  if(q.stuck&&N.dir&&d>1){N.fails++;const[a,b]=N.dir;for(const[k,s]of[[.9,0],[1.4,0],[.9,.6],[.9,-.6]]){const x=Math.floor(p[0]+a*k-b*s),y=Math.floor(p[1]+b*k+a*s);if(x>=0&&y>=0&&x<W&&y<VISION.GH&&Math.hypot(x+.5-N.to[0],y+.5-N.to[1])>1)N.marks.push([t,y*W+x])}if(N.fails>12)return{fail:'先へ進めません',pos:p,d}}
+  if(q.stuck&&N.dir&&d>1){N.fails++;const[a,b]=N.dir;for(const[k,s]of[[.9,0],[1.4,0],[.9,.6],[.9,-.6],[.9,1.2],[.9,-1.2],[.9,1.8],[.9,-1.8]]){const x=Math.floor(p[0]+a*k-b*s),y=Math.floor(p[1]+b*k+a*s);if(x>=0&&y>=0&&x<W&&y<VISION.GH&&Math.hypot(x+.5-N.to[0],y+.5-N.to[1])>1)N.marks.push([t,y*W+x])}if(N.fails>12)return{fail:'先へ進めません',pos:p,d}}
   const bad=new Uint8Array(W*VISION.GH);for(const m of N.marks)bad[m[1]]=1;bad[Math.floor(p[1])*W+Math.floor(p[0])]=0;
-  const R=VISION.route(N.grid,bad,p,N.to);if(!R.ok&&R.left>2.5)return{fail:'そこまで歩いて行ける道が見つかりません',pos:p,d};
+  const R0=q.lead&&d>4?VISION.route(N.grid,bad,p,N.to):null,L=q.lead&&d>4?[p[0]+q.lead[0],p[1]+q.lead[1]]:p,okL=R0&&R0.cost[Math.floor(L[1])*W+Math.floor(L[0])]<5;if(okL){p[0]=L[0];p[1]=L[1]}
+  const R=R0&&!okL?R0:VISION.route(N.grid,bad,p,N.to);if(!R.ok&&R.left>2.5)return{fail:'そこまで歩いて行ける道が見つかりません',pos:p,d};
   const w=d<1.6?N.to:VISION.ahead(R.cost,R.path,p),dx=w[0]-p[0],dy=w[1]-p[1],l=Math.hypot(dx,dy)||1;N.dir=[dx/l,dy/l];
   if(t-N.saved>10000){N.saved=t;S.set('grid',N.grid)}
-  return{pos:p,d,dir:[dx/l,-dy/l],len:l,steps:R.path.length}},
+  return{pos:[o.p.x,o.p.y],d,dir:[dx/l,-dy/l],len:l,steps:R.path.length}},
  async wait(q){const t=Date.now(),max=Math.min(q.max||5,20)*1000;let n=0,o;for(;;){o=await look1();const ok=q.for==='shown'?o.sc.what!=='読み込み':q.for==='change'?false:q.for.split('|').includes(o.sc.what)||q.for.includes('文が止まる')&&(o.sc.what==='文の終わり'||o.sc.what==='選択肢'||o.map||o.sc.idle);n=ok?n+1:0;if(n>=(q.hold||2)||Date.now()-t>max)return{ok:n>=(q.hold||2),what:o.sc.what,ms:Date.now()-t,pos:o.p?[o.p.x,o.p.y]:null};await sleep(60)}},
  async mark(){const o=await look1();NAV.shot=o.s.slice();return{ok:true}},
  async diff(q){const o=await look1();return{diff:NAV.shot?VISION.diff(NAV.shot,o.s,q.box):null}},

@@ -42,10 +42,15 @@ function cells(m,old,box){const out=(old&&old.length===GW*GH?old:'?'.repeat(GW*G
   if(top&&n>=3)out[cy*GW+cx]=top}
  return out.join('')}
 
+/* 丸い建物の印のまん中。重なっている印は、分けられないので返さない */
+function icons(grid){const on=[...grid].map(c=>c==='o'?1:0),L=[];for(let s=0;s<on.length;s++){if(on[s]!==1)continue;const st=[s];on[s]=2;let n=0,x0=1e9,x1=0,y0=1e9,y1=0;
+  while(st.length){const p=st.pop(),x=p%GW,y=p/GW|0;n++;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);for(let dy=-1;dy<2;dy++)for(let dx=-1;dx<2;dx++){const q=p+dy*GW+dx;if(q>=0&&q<on.length&&on[q]===1){on[q]=2;st.push(q)}}}
+  if(n>=30&&x1-x0>=6&&x1-x0<=10&&y1-y0>=6&&y1-y0<=10)L.push([(x0+x1+1)/2,(y0+y1+1)/2])}return L}
 /* ---- 道選び。A*。止まった所は bad に覚えて、よけて通る */
 const COST={'.':1.15,':':1,'s':1.35,'=':1,'#':1,'o':8,'?':3,'|':99,'^':99,'h':99,'~':99,'*':99};
 function route(grid,bad,from,to,extra){const W=GW,N=GW*GH,cost=new Float32Array(N);
  for(let i=0;i<N;i++){let c=COST[grid[i]]||99;if(bad&&bad[i])c=99;cost[i]=c}
+ for(const[cx,cy]of icons(grid))for(let y=Math.floor(cy-2.2);y<cy+.4;y++)for(let x=Math.floor(cx-3.6);x<cx+3.6;x++)if(x>=0&&y>=0&&x<W&&y<GH)cost[y*W+x]=99;      // 丸い印の下の、建物の本体
  for(const i of extra||[])cost[i]=1;
  const wall=new Float32Array(N);for(let i=0;i<N;i++)if(cost[i]>=99){const x=i%W;for(const d of[1,-1,W,-W]){const j=i+d;if(j>=0&&j<N&&Math.abs(j%W-x)<2)wall[j]=Math.max(wall[j],1.2)}}
  const id=p=>Math.max(0,Math.min(GH-1,Math.floor(p[1])))*W+Math.max(0,Math.min(W-1,Math.floor(p[0])));
@@ -80,4 +85,4 @@ function scene(s){const at=(x,y)=>{const i=((y>>2)*480+(x>>2))*4;return[s[i],s[i
  return{what,talk:talk||sys,arrow:arrow>=20,choice:box,idle:zl/zn>.5,lum:Math.round(lum)}}
 /* 2枚の画面が、どれだけちがうか（0〜100）。崖や穴が変わったかを見る */
 function diff(a,b,box){let s=0,n=0;const[x0,y0,x1,y1]=box||[0,0,480,270];for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=(y*480+x)*4;const d=Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2]));if(d>26)s++;n++}return+(s/n*100).toFixed(1)}
-return{MX,MY,MW,MH,GW,GH,framed,pin,kind,cells,route,ahead,scene,diff}})();
+return{MX,MY,MW,MH,GW,GH,framed,pin,kind,cells,icons,route,ahead,scene,diff}})();
