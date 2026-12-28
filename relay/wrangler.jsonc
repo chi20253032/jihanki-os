@@ -2,6 +2,7 @@
   // 自販機のコントローラーとClaudeをつなぐ中継所。無料の範囲だけで動く
   "name": "jihanki-relay",
   "main": "src/index.js",
+  "assets": { "directory": "./public" },      // 文字を読む部品
   "compatibility_date": "2025-06-01",
   "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]

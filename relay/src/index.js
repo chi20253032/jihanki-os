@@ -3,7 +3,11 @@
 // ・合言葉はどこにも保存しない。命令ごとに、合言葉で署名してPicoへ渡す。Picoは署名が合うものだけを動かす
 // ・緊急停止の解除、設定、商品を出すことは、ここには用意していない
 import { DurableObject } from 'cloudflare:workers';
-import SCREEN from './screen.html';
+import PAGE_HTML from './screen.html';
+import VISION from './vision.txt';
+import RULES from './rules.txt';
+
+const SCREEN = PAGE_HTML.replace('/*VISION*/', () => VISION);
 
 const KEY = /^[0-9a-f]{48}$/, ROOM = /^[0-9a-f]{64}$/, EYE = /^[\w-]{24}$/;
 const WAIT = 15000;                 // Picoの返事を待つ時間
@@ -45,6 +49,14 @@ const TOOLS = [
     times: { type: 'integer', minimum: 1, maximum: 4, description: '何枚撮るか。書かなければ1枚' }, gap: { type: 'number', minimum: 0.1, maximum: 5, description: '次の1枚までの秒数。書かなければ0.5' },
     area: { type: 'array', items: { type: 'number', minimum: 0, maximum: 100 }, minItems: 4, maxItems: 4, description: '見る場所。[左, 上, 右, 下] を画面の何％かで書く。例: 右下の4分の1は [50,50,100,100]' } }, [], true),
   tool('play_look', '手順を動かし（保存しない）、終わったあとの画面を写真で見る。続けて押してよいと分かっている操作は、1回にまとめると速い。45秒より長い手順は、動かし始めたところで返る。人が「始めて」と言った操作だけを動かす。' + SEEN + '\n' + LANG, { text, wait: { type: 'number', minimum: 0, maximum: 10, description: '終わってから撮るまでの秒数。書かなければ0.2' } }, ['text']),
+  tool('see', '写真を使わずに、画面を文字で知る。画面の種類（歩ける・文の途中・文の終わり・選択肢・スマホ・読み込み）と、地図の上の今の場所。text を true にすると、画面の文字も読む。まずこれを使い、足りないときだけ look を使う。お金の額は look でも確かめる。' + SEEN, { text: { type: 'boolean' }, area: { type: 'array', items: { type: 'number', minimum: 0, maximum: 100 }, minItems: 4, maxItems: 4, description: '文字を読む場所。[左, 上, 右, 下] を画面の何％かで書く' } }, [], true),
+  tool('go', '地図を見ながら、自動で歩いて行く。水や家をよけて道を選び、ずれたら直す。50秒で着かなければ「まだ途中」と返るので、もう一度呼ぶ。enter を true にすると、着いたあと建物に入る。人が頼んだときだけ使う。', { to: { type: 'string', maxLength: 20, description: '覚えた場所の名前' }, at: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '名前の代わりに [横, 縦] のマス。see や island の pos と同じ目盛り' }, enter: { type: 'boolean' } }),
+  tool('leave', '建物から外へ出て、地図が見えるまで待つ。人が頼んだときだけ使う。'),
+  tool('talk', '会話を進める。文を読んでBで送り、選ぶ所か、会話の終わりで止まって、読んだ文を全部返す。選ぶことはしない。', { max: { type: 'integer', minimum: 1, maximum: 20, description: '最大でいくつの文を進めるか。書かなければ12' } }),
+  tool('choose', '会話の選択肢を1つ選ぶ。何を選ぶかを人が決めたときだけ使う。お金やマイルを使う、元に戻せないことは、額を人に見せて返事をもらってから。', { text: { type: 'string', maxLength: 40, description: '選ぶ文。一部だけでもよい' } }, ['text']),
+  tool('island', '島全体の地図を文字で見る。1文字が2マス×2マス。', {}, [], true),
+  tool('places', '場所の名前を覚える、消す、一覧を見る。何も書かなければ一覧。at を書かなければ、今いる場所を覚える。', { save: { type: 'string', maxLength: 20 }, at: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }, forget: { type: 'string', maxLength: 20 } }),
+  tool('rules', 'あつ森の決まりのメモ。知らない操作の前に見る。c が game は、この島で確かめたこと、web はネットの話、unsure はあいまい。', { topic: { type: 'string', maxLength: 30, description: '書かなければ題の一覧' } }, [], true),
   tool('halt', '動いているマクロをやめて、ボタンを全部はなす。'),
   tool('emergency_stop', '緊急停止。すぐに全部はなして、人がアプリで解除するまで何も受け付けなくする。人に「止めて」と強く言われたとき、危ないと思ったときに使う。'),
 ];
@@ -72,16 +84,96 @@ async function see(m, room, eye, key) {
   return { content: [...pic(r), { type: 'text', text: s.e || JSON.stringify({ note: s.r.note, running: s.r.running, link: s.r.link }) }], isError: false };
 }
 
+const say = (r, bad = false) => ({ content: [{ type: 'text', text: typeof r === 'string' ? r : JSON.stringify(r) }], isError: bad });
+const dig = L => Array.isArray(L) ? L.map(x => x.text + (x.conf < 0.6 ? '（あやしい）' : '')) : L?.e ? `読めません: ${L.e}` : [];
+const norm = s => String(s).normalize('NFKC').replace(/[\s　。、！？!?・…]/g, '');
+async function smart(m, room, eye, key) {
+  const a = m.arguments || {}, end = Date.now() + 50000, ask = (q, x, ms) => eye.query(q, x || {}, ms), play = text => room.ask({ do: 'play', text }, key);
+  const stop = () => play('free\nwait 0.02');
+  const wait = (f, max, hold) => ask('wait', { for: f, max, hold }, max * 1000 + 6000);
+  if (m.name === 'rules') { const t = JSON.parse(RULES).topics, k = a.topic && Object.keys(t).filter(x => x.includes(a.topic) || a.topic.includes(x)); return k?.length ? say(Object.fromEntries(k.map(x => [x, t[x].map(f => [f.f, f.c])]))) : say({ topics: Object.keys(t) }); }
+  if (m.name === 'see') {
+    const x = { text: !!a.text }; if (Array.isArray(a.area) && a.area.length === 4) x.box = [a.area[0] * 19.2, a.area[1] * 10.8, (a.area[2] - a.area[0]) * 19.2, (a.area[3] - a.area[1]) * 10.8].map(Math.round);
+    if (x.box && (x.box[2] < 16 || x.box[3] < 16)) return say('area は [左, 上, 右, 下] を0〜100で書いてください', true);
+    const r = await ask('see', x, 45000); if (r.e) return say(r.e, true);
+    if (r.text) r.text = dig(r.text); if (r.choice) r.choice = dig(r.choice); if (r.pos) r.near = await eye.near(r.pos); return say(r);
+  }
+  if (m.name === 'island') { const r = await ask('island'); if (r.e) return say(r.e, true); return say(r.rows.join('\n') + '\n' + JSON.stringify({ pos: r.pos, from: r.from, scale: r.scale, legend: r.legend, places: await eye.places() })); }
+  if (m.name === 'places') {
+    if (a.forget) return say(await eye.places('forget', a.forget));
+    if (!a.save) return say(await eye.places());
+    let at = Array.isArray(a.at) && a.at.every(Number.isFinite) ? a.at : null; if (!at) { const r = await ask('see'); if (!r.pos) return say('地図が見えないので、今の場所が分かりません', true); at = r.pos; }
+    return say(await eye.places('save', a.save, at));
+  }
+  if (m.name === 'leave') {
+    const p = await play('l(0,-100) 1.6'); if (p.e) return say(p.e, true);
+    const x = await wait('読み込み', 4); if (!x.ok) return say({ ok: false, what: x.what, note: '外に出られませんでした。出口の正面にいないかもしれません' });
+    const y = await wait('歩ける', 15, 3); return say({ ok: y.ok, what: y.what, pos: y.pos });
+  }
+  if (m.name === 'go') {
+    const P = a.to ? (await eye.places())[a.to] : null, to = P || (Array.isArray(a.at) && a.at.every(Number.isFinite) ? a.at : null);
+    if (!to) return say(a.to ? `「${a.to}」はまだ覚えていません` : '行き先を書いてください', true);
+    let r = await ask('nav', { start: true, to }), last = null, sent = 0, lost = 0, err = 0, n = 0;
+    for (;;) {
+      if (r.done) break;
+      if (r.fail) { await stop(); return say({ ok: false, why: r.fail, pos: r.pos, left: Math.round(r.d) }); }
+      if (r.e || r.lost) { if (++lost > 12) { await stop(); return say({ ok: false, why: r.e || '地図が見えなくなりました', what: r.what }); } if (lost === 3) await stop(); await sleep(0.25); }
+      else {
+        lost = 0; const [x, y] = r.dir, turn = !last || last[0] * x + last[1] * y < 0.985, now = Date.now();
+        if (r.slow) { const k = r.d < 1.2 ? 60 : 80; const p = await play(`l(${Math.round(x * k)},${Math.round(y * k)}) ${Math.max(0.08, Math.min(0.3, r.d / 5)).toFixed(2)}`); if (p.e && ++err > 3) return say({ ok: false, why: p.e }); last = null; await sleep(0.42); }
+        else { if (turn || now - sent > 700) { const p = await play(`l(${Math.round(x * 100)},${Math.round(y * 100)}) 1.4`); if (p.e) { if (++err > 3) return say({ ok: false, why: p.e }); } else { err = 0; last = [x, y]; sent = now; } } await sleep(0.12); }
+      }
+      if (Date.now() > end) { await stop(); return say({ ok: false, why: 'まだ途中です。もう一度 go を呼ぶと続きを歩きます', pos: r.pos, left: Math.round(r.d || 0) }); }
+      n++; r = await ask('nav', { to });
+    }
+    await stop();
+    if (!a.enter) return say({ ok: true, pos: r.pos });
+    for (const dx of [0, 0.7, -0.7]) {
+      if (dx) { await ask('nav', { start: true, to: [to[0] + dx, to[1]] }).then(async q => { if (q.dir) { await play(`l(${Math.round(q.dir[0] * 60)},${Math.round(q.dir[1] * 60)}) 0.2`); await sleep(0.5); } }); }
+      const p = await play('l(0,100) 0.7; wait 0.15; A 0.1'); if (p.e) return say(p.e, true);
+      const x = await wait('読み込み|文の途中|文の終わり|選択肢', 3.5, 1);
+      if (x.what === '読み込み') { const y = await wait('shown', 15, 6); return say({ ok: y.ok, inside: true, what: y.what }); }
+      if (x.ok) return say({ ok: false, what: x.what, note: '入る前に、文が出ました。see で読んでください' });
+    }
+    return say({ ok: false, why: '着きましたが、入れませんでした。閉まっているか、扉の正面ではないかもしれません', pos: r.pos });
+  }
+  if (m.name === 'talk') {
+    const L = []; let r;
+    for (let i = 0; i < clip(a.max, 1, 20, 12) && Date.now() < end; i++) {
+      const w = await wait('文が止まる', 8, 2); if (w.e) return say(w.e, true);
+      r = await ask('see', { text: w.what === '文の終わり' || w.what === '選択肢' }, 45000); if (r.e) return say(r.e, true);
+      if (r.what === '選択肢') return say({ said: [...L, dig(r.text).join('')], choice: dig(r.choice), pick: r.pick, next: '選ぶものを人が決めてから choose' });
+      if (r.what !== '文の終わり') return say({ said: L, what: r.what, end: true });
+      L.push(dig(r.text).join('')); const p = await play('B 0.1; wait 0.15'); if (p.e) return say(p.e, true); await sleep(0.35);
+    }
+    return say({ said: L, what: r?.what, end: false });
+  }
+  // choose。読んで、合わせて、確かめてから押す
+  const want = norm(a.text); if (!want) return say('選ぶ文を書いてください', true);
+  for (let i = 0; i < 14 && Date.now() < end; i++) {
+    const r = await ask('see', { text: true }, 45000); if (r.e) return say(r.e, true);
+    if (r.what !== '選択肢' || !Array.isArray(r.choice)) return say({ ok: false, what: r.what, why: '選択肢が出ていません' }, true);
+    const L = r.choice.map(x => norm(x.text)), hit = L.map((x, k) => [x, k]).filter(([x]) => x === want); const c = hit.length ? hit : L.map((x, k) => [x, k]).filter(([x]) => x && (x.includes(want) || want.includes(x) && x.length > 2));
+    if (c.length !== 1) return say({ ok: false, choice: dig(r.choice), why: c.length ? '2つ以上に当てはまります' : '当てはまる選択肢がありません' }, true);
+    const now = L.indexOf(norm(r.pick)), d = c[0][1] - now;
+    if (now >= 0 && !d) { const p = await play('A 0.1'); return p.e ? say(p.e, true) : say({ ok: true, chose: r.choice[now].text }); }
+    const p = await play(`${d > 0 ? 'DOWN' : 'UP'} 0.1; wait 0.2`); if (p.e) return say(p.e, true); await sleep(0.4);
+  }
+  return say({ ok: false, why: '選べませんでした' }, true);
+}
+const SMART = ['see', 'go', 'leave', 'talk', 'choose', 'island', 'places', 'rules'];
+
 async function rpc(m, room, eye, key) {
   const ok = result => ({ jsonrpc: '2.0', id: m.id, result }), bad = (code, message) => ({ jsonrpc: '2.0', id: m.id ?? null, error: { code, message } });
   if (!m || m.jsonrpc !== '2.0' || typeof m.method !== 'string') return bad(-32600, 'Invalid Request');
   if (m.id === undefined) return null;                // 知らせだけ。返事はいらない
   const p = m.params || {};
-  if (m.method === 'initialize') return ok({ protocolVersion: VERS.includes(p.protocolVersion) ? p.protocolVersion : VERS[1], capabilities: { tools: {} }, serverInfo: { name: 'jihanki-controller', title: 'おうち自販機のコントローラー', version: '1.2.1' }, instructions: '家の自販機（Raspberry Pi Pico）が、Switchのコントローラーになる。' + NOTE + 'まず state を見る。長い手順は try_macro で確かめてから、短い動きで試し、人に結果を聞いてから回数を増やす。' });
+  if (m.method === 'initialize') return ok({ protocolVersion: VERS.includes(p.protocolVersion) ? p.protocolVersion : VERS[1], capabilities: { tools: {} }, serverInfo: { name: 'jihanki-controller', title: 'おうち自販機のコントローラー', version: '1.3.0' }, instructions: '家の自販機（Raspberry Pi Pico）が、Switchのコントローラーになる。' + NOTE + 'まず state を見る。長い手順は try_macro で確かめてから、短い動きで試し、人に結果を聞いてから回数を増やす。' });
   if (m.method === 'ping') return ok({});
   if (m.method === 'tools/list') return ok({ tools: TOOLS });
   if (m.method === 'tools/call') {
     if (p.name === 'look' || p.name === 'play_look') return ok(await see(p, room, eye, key));
+    if (SMART.includes(p.name)) return ok(await smart(p, room, eye, key));
     if (!Object.hasOwn(DO, p.name)) return bad(-32602, 'その道具はありません');
     const r = await room.ask({ ...(p.arguments || {}), do: DO[p.name] }, key);
     return ok({ content: [{ type: 'text', text: r.e || JSON.stringify(r.r) }], isError: !!r.e });
@@ -90,7 +182,7 @@ async function rpc(m, room, eye, key) {
 }
 
 const PAGE = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff',
-  'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob: mediastream:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'" };
+  'content-security-policy': "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob: mediastream:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'" };
 // パソコンで自動で始めるための設定と、元に戻す設定。合言葉は入れない
 const bat = (name, rows) => new Response(rows.join('\r\n') + '\r\n', { headers: { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
 const START = host => ['@echo off', 'chcp 65001 >nul', 'setlocal',
@@ -203,7 +295,27 @@ export class Room extends DurableObject {
       try { w.send(JSON.stringify({ t: 'shot', n, times, gap, area })); } catch { end({ e: '画面のページとのつながりが切れました' }); }
     });
   }
+  // 画面のページに聞いて、文字の答えだけをもらう
+  async query(q, a, ms = 8000) {
+    const w = this.source();
+    if (!w) return { e: 'Switchの画面が届いていません。ボードをつないだパソコンかスマホで、画面のページが動いているかを、人に見てもらってください' };
+    const n = this.shots = (this.shots || 0) + 1, id = `a${n}`;
+    return new Promise(done => {
+      const end = r => { clearTimeout(t); this.wait.delete(id); done(r); }, t = setTimeout(() => end({ e: '画面のページから返事がありません' }), ms);
+      this.wait.set(id, r => end(r && typeof r === 'object' ? r : { e: 'おかしい返事です' }));
+      try { w.send(JSON.stringify({ t: 'ask', n, q, a })); } catch { end({ e: '画面のページとのつながりが切れました' }); }
+    });
+  }
+  async places(act, name, at) {
+    const P = await this.ctx.storage.get('places') || {};
+    if (act === 'save' && (P[name] || Object.keys(P).length < 60)) P[String(name).slice(0, 20)] = at.map(x => Math.round(x * 10) / 10);
+    if (act === 'forget') delete P[name];
+    if (act) await this.ctx.storage.put('places', P);
+    return P;
+  }
+  async near(p) { const L = Object.entries(await this.places()).map(([n, q]) => [n, Math.round(Math.hypot(q[0] - p[0], q[1] - p[1]))]).sort((a, b) => a[1] - b[1])[0]; return L ? `${L[0]}から${L[1]}マス` : undefined; }
   eyeMessage(w, m, s) {
+    if (m.t === 'ans') { if (s.src && Number.isInteger(m.n)) this.wait.get(`a${m.n}`)?.(m.r); return; }
     if (m.t === 'shot') {
       if (s.src && Number.isInteger(m.n) && (m.e || Number.isInteger(m.k) && m.k >= 0 && m.k < 4 && Number.isInteger(m.of) && m.of > 0 && m.of <= 64 && Number.isInteger(m.i) && m.i >= 0 && m.i < m.of && typeof m.d === 'string' && /^[A-Za-z0-9+/=]*$/.test(m.d))) this.wait.get(`s${m.n}`)?.(m);
     } else if (m.t === 'src') {
