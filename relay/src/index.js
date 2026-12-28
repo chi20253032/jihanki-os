@@ -7,7 +7,7 @@ import PAGE_HTML from './screen.html';
 import VISION from './vision.txt';
 import RULES from './rules.txt';
 
-const VER = '1.3.9';          // 変わったら、開いているページが自分で読み直す
+const VER = '1.4.0';          // 変わったら、開いているページが自分で読み直す
 const SCREEN = PAGE_HTML.replace('/*VISION*/', () => VISION).replace('__VER__', VER);
 
 const KEY = /^[0-9a-f]{48}$/, ROOM = /^[0-9a-f]{64}$/, EYE = /^[\w-]{24}$/;
@@ -51,7 +51,7 @@ const TOOLS = [
     area: { type: 'array', items: { type: 'number', minimum: 0, maximum: 100 }, minItems: 4, maxItems: 4, description: '見る場所。[左, 上, 右, 下] を画面の何％かで書く。例: 右下の4分の1は [50,50,100,100]' } }, [], true),
   tool('play_look', '手順を動かし（保存しない）、終わったあとの画面を写真で見る。続けて押してよいと分かっている操作は、1回にまとめると速い。45秒より長い手順は、動かし始めたところで返る。人が「始めて」と言った操作だけを動かす。' + SEEN + '\n' + LANG, { text, wait: { type: 'number', minimum: 0, maximum: 10, description: '終わってから撮るまでの秒数。書かなければ0.2' } }, ['text']),
   tool('see', '写真を使わずに、画面を文字で知る。画面の種類（歩ける・文の途中・文の終わり・選択肢・スマホ・読み込み）と、地図の上の今の場所。text を true にすると、画面の文字も読む。まずこれを使い、足りないときだけ look を使う。お金の額は look でも確かめる。' + SEEN, { text: { type: 'boolean' }, area: { type: 'array', items: { type: 'number', minimum: 0, maximum: 100 }, minItems: 4, maxItems: 4, description: '文字を読む場所。[左, 上, 右, 下] を画面の何％かで書く' } }, [], true),
-  tool('go', '地図を見ながら、自動で歩いて行く。水や家をよけて道を選び、ずれたら直す。50秒で着かなければ「まだ途中」と返るので、もう一度呼ぶ。enter を true にすると、着いたあと建物に入る。人が頼んだときだけ使う。', { to: { type: 'string', maxLength: 20, description: '覚えた場所の名前' }, at: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '名前の代わりに [横, 縦] のマス。see や island の pos と同じ目盛り' }, enter: { type: 'boolean' } }),
+  tool('go', '地図を見ながら、自動で歩いて行く。水や家をよけて道を選び、ずれたら直す。50秒で着かなければ「まだ途中」と返るので、もう一度呼ぶ。enter を true にすると、着いたあと建物に入る。道は最初に決めて、まっすぐ速く歩く。人が頼んだときだけ使う。', { to: { type: 'string', maxLength: 20, description: '覚えた場所の名前か、地図の印の名前（案内所、たぬき商店、仕立て屋、博物館、飛行場、キャンプサイト、桟橋）' }, at: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '名前の代わりに [横, 縦] のマス。see や island の pos と同じ目盛り' }, enter: { type: 'boolean' } }),
   tool('leave', '建物から外へ出て、地図が見えるまで待つ。人が頼んだときだけ使う。'),
   tool('talk', '会話を進める。文を読んでBで送り、選ぶ所か、会話の終わりで止まって、読んだ文を全部返す。選ぶことはしない。', { max: { type: 'integer', minimum: 1, maximum: 20, description: '最大でいくつの文を進めるか。書かなければ12' } }),
   tool('choose', '会話の選択肢を1つ選ぶ。何を選ぶかを人が決めたときだけ使う。お金やマイルを使う、元に戻せないことは、額を人に見せて返事をもらってから。', { text: { type: 'string', maxLength: 40, description: '選ぶ文。一部だけでもよい' } }, ['text']),
@@ -100,7 +100,7 @@ async function smart(m, room, eye, key) {
     const r = await ask('see', x, 45000); if (r.e) return say(r.e, true);
     if (r.text) r.text = dig(r.text); if (r.choice) r.choice = dig(r.choice); if (r.pos) r.near = await eye.near(r.pos); return say(r);
   }
-  if (m.name === 'island') { const r = await ask('island'); if (r.e) return say(r.e, true); return say(r.rows.join('\n') + '\n' + JSON.stringify({ pos: r.pos, from: r.from, scale: r.scale, legend: r.legend, places: await eye.places() })); }
+  if (m.name === 'island') { const r = await ask('island'); if (r.e) return say(r.e, true); return say(r.rows.join('\n') + '\n' + JSON.stringify({ pos: r.pos, from: r.from, scale: r.scale, legend: r.legend + '。signs は地図の丸い印（名前と、印のまん中）、objs は地図に無い物に当たって覚えた所', places: await eye.places(), ...(({ e, ...x }) => x)(await ask('signs')) })); }
   if (m.name === 'check') { const b = a.box; if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isInteger) || b[0] < 0 || b[1] < 0 || b[2] > 127 || b[3] > 103 || b[2] < b[0] || b[3] < b[1] || b[2] - b[0] > 59 || b[3] - b[1] > 59) return say('box は [左, 上, 右, 下] のマスで、60×60までにしてください', true); const r = await ask('part', { box: b }); return say(r.e || r, !!r.e); }
   if (m.name === 'places') {
     if (a.forget) return say(await eye.places('forget', a.forget));
@@ -114,36 +114,47 @@ async function smart(m, room, eye, key) {
     const y = await wait('歩ける', 15, 3); return say({ ok: y.ok, what: y.what, pos: y.pos });
   }
   if (m.name === 'go') {
-    const P = a.to ? (await eye.places())[a.to] : null, to = P || (Array.isArray(a.at) && a.at.every(Number.isFinite) ? a.at : null);
+    let P = a.to ? (await eye.places())[a.to] : null;
+    if (a.to && !P) { const g = await ask('signs'), q = g.signs?.find(x => x[0] === a.to); if (q) P = [q[1] - 0.4, q[2] + 1.4]; }        // 覚えていなければ、地図の丸い印から
+    const to = P || (Array.isArray(a.at) && a.at.every(Number.isFinite) ? a.at : null);
     if (!to) return say(a.to ? `「${a.to}」はまだ覚えていません` : '行き先を書いてください', true);
-    // 1回の命令は、次の曲がり角までで自然に止まる長さにする。返事が遅れても、行きすぎない
-    let r = await ask('nav', { start: true, to }), lost = 0, err = 0, n = 0, late = 0.25, go = null, mv = fresh(r.pos);
-    const log = [];
-    for (;;) {
-      if (r.done) { if (!go) break; await sleep(0.35); go = null; r = await ask('nav', { to }); if (r.done) break; continue; }     // 止まってから、もう一度確かめる
-      if (r.fail) { await stop(); return say({ ok: false, why: r.fail, pos: r.pos, left: Math.round(r.d) }); }
-      let stuck = false;
-      if (r.e || r.lost) { if (++lost > 12) { await stop(); return say({ ok: false, why: r.e || '地図が見えなくなりました', what: r.what }); } if (lost === 3) await stop(); await sleep(0.25); }
-      else {
-        lost = 0; const now = Date.now(), [x, y] = r.dir, on = go && now < go.end, last = r.d < 2.6;
-        if (on) { const dt = Math.min(0.6, (now - mv.t) / 1000); mv.x += go.x * 3.7 * dt; mv.y -= go.y * 3.7 * dt; } mv.t = now;
-        const want = Math.hypot(mv.x, mv.y);              // 進むはずだった向きに、進めているか。横にすべっているだけなら、当たっている
-        if (now - mv.at > 850 && want > 1.3) { stuck = ((r.pos[0] - mv.pos[0]) * mv.x + (r.pos[1] - mv.pos[1]) * mv.y) / (want * want) < 0.25; mv = fresh(r.pos); } else if (now - mv.at > 2500) mv = fresh(r.pos);
-        const turn = !on || go.x * x + go.y * y < 0.97;
-        if (!stuck && (turn || go.end - now < late * 1000 + 200)) {
-          const k = last ? 70 : 100, t = last ? Math.max(0.07, Math.min(0.32, r.d / 6)) : Math.max(0.35, Math.min(1.6, r.len / 3.7 + 0.2));      // ゆっくり寄せるのは、着く直前だけ
-          const t0 = Date.now(), p = await play(`l(${Math.round(x * k)},${Math.round(y * k)}) ${t.toFixed(2)}`), t1 = Date.now();
-          if (p.e) { if (++err > 3) return say({ ok: false, why: p.e }); await sleep(0.3); }
-          else { err = 0; n++; late = late * 0.7 + Math.min(1, (t1 - t0) / 1000) * 0.3; go = { x, y, at: t1, end: t1 + t * 1000 }; log.push(r.pos.map(Math.round).join(',')); if (last) { await sleep(t + 0.33); go = null; mv = fresh(r.pos); } }
-        } else await sleep(0.08);
+    // 道を最初に全部決めて、まとめて1回で送る。あとは見ているだけで、ずれたときだけ送り直す
+    const near = a.enter ? 0.45 : 0.4, t00 = Date.now(), log = [];
+    let late = 0.4, sends = 0, lost = 0, err = 0, pulse = 0, r = null, stuck = false, lead = null, first = true;
+    const bail = async (why, q) => { await stop(); return say({ ok: false, why, pos: q?.pos, left: q?.d === undefined ? undefined : Math.round(q.d), way: log.slice(-8) }); };
+    walk: for (;;) {
+      if (Date.now() > end) return bail('まだ途中です。もう一度 go を呼ぶと続きを歩きます', r);
+      r = await ask('plan', { to, start: first, stuck, lead }); first = stuck = false; lead = null;
+      if (r.e || r.lost) { if (++lost > 10) return bail(r.e || '地図が見えなくなりました', r); if (lost === 3) await stop(); await sleep(0.3); first = sends === 0; continue; }
+      if (r.fail) return bail(r.fail, r);
+      lost = 0; if (r.d < near) break;
+      if (r.d < 2.3) {                                      // 着く直前だけ、少しずつ合わせる
+        if (++pulse > 14) { if (r.d < 1) break; return bail('あと少しの所で進めません', r); }
+        const [x, y] = r.legs[0] || [0, 0], p = await play(`l(${Math.round(x * 72)},${Math.round(y * 72)}) ${Math.max(0.07, Math.min(0.34, r.d / 5.5)).toFixed(2)}`); if (p.e && ++err > 3) return bail(p.e, r);
+        await sleep(0.5 + late); const q = await ask('track'); if (q.moved !== undefined && r.pos && q.pos && r.d > 0.9 && Math.hypot(q.pos[0] - r.pos[0], q.pos[1] - r.pos[1]) < 0.12) stuck = pulse > 1; continue;
       }
-      if (Date.now() > end) { await stop(); return say({ ok: false, why: 'まだ途中です。もう一度 go を呼ぶと続きを歩きます', pos: r.pos, left: Math.round(r.d || 0), way: log.slice(-12) }); }
-      const l = go && Date.now() < go.end ? 3.7 * (late + 0.12) : 0;             // 返事が届くころに居る場所で、次の向きを決める
-      r = await ask('nav', { to, stuck, lead: l ? [go.x * l, -go.y * l] : null });
-      if (stuck) go = null;
+      const V = r.v, L = r.legs.slice(0, 14), T = []; let sum = 0;
+      L.forEach(([x, y, l, run], i) => { const tail = i === L.length - 1 ? 0.7 : 0, k = `l(${Math.round(x * 100)},${Math.round(y * 100)})`; l = Math.max(0.2, l - tail);
+        if (run && l > 4) { const f = l - 1.5; T.push([`${k}+B`, f / V.r, f, 1]); l = 1.5; } T.push([k, l / V.w, l, 0]); });
+      const text = T.map(([k, t]) => `${k} ${Math.max(0.05, Math.min(30, t)).toFixed(2)}`).join('\n'), t0 = Date.now(), p = await play(text), t1 = Date.now();
+      if (p.e) { if (++err > 3) return bail(p.e, r); await sleep(0.4); continue; }
+      err = 0; sends++; late = late * 0.6 + Math.min(1.2, (t1 - t0) / 1000) * 0.4; log.push(`${r.pos.map(Math.round)}→${L.length}本`);
+      const sent = (t0 + t1) / 2, total = T.reduce((n, x) => n + x[1], 0), should = t => { let n = 0; for (const [, d, l] of T) { if (t <= d) return n + l * Math.max(0, t) / d; t -= d; n += l; } return n; };
+      let m0 = null;
+      for (;;) {
+        await sleep(0.12); const q = await ask('track'), now = Date.now(), el = (now - sent) / 1000 - 0.15; r = q;
+        if (q.e || q.lost) { if (++lost > 10) return bail(q.e || '地図が見えなくなりました', q); await sleep(0.2); continue; }
+        lost = 0; if (now > end) return bail('まだ途中です。もう一度 go を呼ぶと続きを歩きます', q);
+        const still = q.over > 0.4 && q.moved < 0.55 * q.over; if (el > total + 0.3) { stuck = q.s < 0.6 * should(total) && q.d > 1; await sleep(stuck ? 0 : 0.25); continue walk; }                        // 送った分が終わった
+        if (el > 0.75 + late && still && el < total - 0.1) { stuck = true; continue walk; }      // 当たっている
+        const run = T[0][3];
+        if (T[0][1] > 2 && el > 0.8 && el < T[0][1] - 0.2 && q.leg === 0) { if (!m0) m0 = [now, q.s]; else if (now - m0[0] > 1000) { ask('speed', { run, v: (q.s - m0[1]) / (now - m0[0]) * 1000 }); m0 = [now, q.s]; } }     // 本当の速さを覚える
+        const gap = q.s - should(el), v = V[run ? 'r' : 'w'];
+        if (el > 0.5 && q.over > 0.3 && !still && (q.off > 0.75 || Math.abs(gap) > 1 && q.corner < 6 && q.corner > v * (late + 0.2))) { const l = v * (late + 0.12); lead = [q.dir[0] * l, -q.dir[1] * l]; continue walk; }
+      }
     }
     await stop();
-    if (!a.enter) return say({ ok: true, pos: r.pos, moves: n, late: +late.toFixed(2) });
+    if (!a.enter) return say({ ok: true, pos: r.pos, sends, seconds: +((Date.now() - t00) / 1000).toFixed(1), late: +late.toFixed(2) });
     for (const dx of [0, 0, 0.7, -0.7]) {
       for (let k = 0; k < 3; k++) {                       // 扉のまん中に合わせる
         const q = await ask('see'); if (!q.pos) break;
@@ -183,7 +194,6 @@ async function smart(m, room, eye, key) {
   }
   return say({ ok: false, why: '選べませんでした' }, true);
 }
-const fresh = p => ({ at: Date.now(), t: Date.now(), pos: p || [0, 0], x: 0, y: 0 });
 const SMART = ['see', 'go', 'leave', 'talk', 'choose', 'island', 'places', 'rules', 'check'];
 
 async function rpc(m, room, eye, key) {

@@ -121,6 +121,9 @@ jobs:
           - tests: ui-3d
           - tests: ui-3e
           - tests: ui-3f
+          - tests: ui-3g
+          - tests: ui-3h
+          - tests: ui-3i
           - tests: ui-4
     steps:
       - uses: actions/checkout@v4

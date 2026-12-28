@@ -25,7 +25,7 @@ dialog button,dialog .b{min-height:48px;border-radius:calc(var(--r) - 2px);borde
 dialog .main{position:relative;overflow:hidden;border:0;background:linear-gradient(100deg,var(--a),var(--b));color:var(--on);font-weight:900;box-shadow:0 8px 30px color-mix(in srgb,var(--a) 45%,transparent),inset 0 1px 0 #fff8}dialog .main::after{content:"";position:absolute;inset:-60% -30%;background:linear-gradient(105deg,transparent 44%,#fff7 50%,transparent 56%);animation:shine 3.4s infinite;pointer-events:none}@keyframes shine{0%,45%{transform:translateX(-60%)}85%,100%{transform:translateX(60%)}}
 select,input{display:block;width:100%;min-height:48px;margin-top:5px;padding:6px 14px;border:1px solid var(--line);border-radius:calc(var(--r) - 12px);background:rgba(5,8,30,.6);font-size:16px}option{background:#10163a;color:#fff}
 dialog{color:inherit;border-radius:calc(var(--r) + 2px);width:min(34em,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:24px;overflow:auto}dialog[open]{animation:rise .55s cubic-bezier(.2,1.2,.4,1)}dialog::backdrop{background:#000a}
-h1{font-size:25px;font-weight:900;line-height:1.3;margin-bottom:8px;text-wrap:balance}h2{font-size:18px;font-weight:800;margin:24px 0 6px}p{margin-bottom:12px}.sub{color:var(--sub);font-size:14px}
+h1{font-size:25px;font-weight:900;line-height:1.3;margin-bottom:8px;text-wrap:balance}h2{font-size:18px;font-weight:800;margin:24px 0 6px}p{margin-bottom:12px}.sub{color:var(--sub);font-size:14px}input+.sub,.err+.sub{margin-top:14px}
 .pick{display:grid;gap:10px}dialog .pick button{display:block;text-align:left;padding:16px 18px;font-weight:400}.pick b{display:block;font-size:18px;font-weight:900}.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .looks{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}dialog .looks button{display:block;padding:8px;font-size:14px;text-align:center}.looks i{display:block;height:34px;border-radius:calc(var(--r) - 10px);margin-bottom:5px;background:linear-gradient(100deg,var(--a),var(--b));box-shadow:inset 0 0 0 5px var(--bg)}.looks [aria-pressed=true]{outline:3px solid #fff}
 label{display:block;font-weight:700;margin-top:12px}.err{color:var(--bad);font-weight:700}svg.qr{width:200px;display:block;border-radius:16px}
@@ -103,9 +103,9 @@ async function live(){feed.used=Date.now();                              // 読�
  for(let i=0;i<150&&!(feed.cur&&Date.now()-feed.at<500);i++)await sleep(20);if(!feed.cur)throw new Error('映像がまだ来ていません');return feed.cur}
 async function look1(){const f=await live(),W=f.displayWidth||f.videoWidth,k=W/1920,g=GB(),V=VISION;g.m.drawImage(f,V.MX*k,V.MY*k,V.MW*k,V.MH*k,0,0,V.MW,V.MH);g.s.drawImage(f,0,0,480,270);
  const m=g.m.getImageData(0,0,V.MW,V.MH).data,s=g.s.getImageData(0,0,480,270).data,map=V.framed(m),p=map?V.pin(m):null,sc=V.scene(s);if(map){sc.what='歩ける';sc.talk=sc.arrow=false;sc.choice=null}
- if(p){NAV.grid=V.cells(m,NAV.grid,p.box);NAV.pos=[p.x,p.y];NAV.trod[Math.floor(p.y)*V.GW+Math.floor(p.x)]=1}return{map,p,sc,s}}
-const NAV={trod:{},grid:S.get('grid')||'',marks:[],to:null,pos:null,dir:null,fails:0,saved:0};
-try{for(const i of JSON.parse(S.get('trod')||'[]'))NAV.trod[i]=1}catch{}           // 一度歩けたマス
+ if(p){NAV.grid=V.cells(m,NAV.grid,p.box);NAV.pos=[p.x,p.y];NAV.trod[Math.floor(p.y)*V.GW+Math.floor(p.x)]=1;delete NAV.objs[Math.floor(p.y)*V.GW+Math.floor(p.x)];NAV.hist.push([NAV.seen,p.x,p.y]);while(NAV.seen-NAV.hist[0][0]>1500)NAV.hist.shift();if(NAV.seen-NAV.signAt>20000){NAV.signAt=NAV.seen;const L=V.signs(m,p.box);if(L.length){for(const o of NAV.signs)if(!L.some(q=>Math.hypot(q.x-o.x,q.y-o.y)<4)&&o.miss++<3)L.push(o);NAV.signs=L.filter(q=>!q.hid||!NAV.signs.some(o=>Math.hypot(q.x-o.x,q.y-o.y)<4)).concat(NAV.signs.filter(o=>L.some(q=>q.hid&&Math.hypot(q.x-o.x,q.y-o.y)<4)&&!L.includes(o))).map(q=>({x:q.x,y:q.y,name:q.name,sig:q.sig,miss:q.miss||0}));S.set('signs',JSON.stringify(NAV.signs))}}}return{map,p,sc,s}}
+const NAV={hist:[],signs:[],signAt:0,objs:{},v:{w:3.7,r:5.2},prog:null,trod:{},grid:S.get('grid')||'',marks:[],to:null,pos:null,dir:null,fails:0,saved:0};
+try{for(const i of JSON.parse(S.get('trod')||'[]'))NAV.trod[i]=1;NAV.objs=JSON.parse(S.get('objs')||'{}');NAV.signs=JSON.parse(S.get('signs')||'[]');Object.assign(NAV.v,JSON.parse(S.get('speed')||'{}'))}catch{}           // 一度歩けたマス
 const read=async box=>{try{if(!window.OCR){await new Promise((ok,ng)=>{const e=document.createElement('script');e.src='/ocr/ocr.js';e.onload=ok;e.onerror=()=>ng(new Error('文字を読む部品がありません'));document.head.append(e)})}await OCR.load();
   const f=await live(),W=f.displayWidth||f.videoWidth,k=W/1920,c=new OffscreenCanvas(box[2],box[3]);c.getContext('2d').drawImage(f,box[0]*k,box[1]*k,box[2]*k,box[3]*k,0,0,box[2],box[3]);
   return(await OCR.read(c,{box:null})).lines.map(l=>({text:l.text,conf:+l.conf.toFixed(2),y:Math.round(l.box[1]+l.box[3]/2+box[1])}))}catch(e){return{e:e.message||String(e)}}};
@@ -113,16 +113,26 @@ const Q={
  async see(q){const o=await look1(),r={what:o.sc.what,pos:o.p?[+o.p.x.toFixed(1),+o.p.y.toFixed(1)]:null};
   if(q.text){let box=[0,0,1920,1080];if(o.sc.choice){r.choice=await read([o.sc.choice.box[0],o.sc.choice.box[1]-6,o.sc.choice.box[2],o.sc.choice.box[3]+12]);if(Array.isArray(r.choice)&&o.sc.choice.pick!=null){let b=null;for(const l of r.choice)if(!b||Math.abs(l.y-o.sc.choice.pick)<Math.abs(b.y-o.sc.choice.pick))b=l;r.pick=b&&b.text}}
    if(o.sc.talk)box=[380,690,1180,275];if(q.box)box=q.box;r.text=await read(box)}return r},
- async nav(q){const o=await look1(),N=NAV,t=Date.now(),W=VISION.GW;if(q.start||!N.to){N.to=q.to;N.fails=0;N.dir=null;N.marks=(N.marks||[]).filter(m=>t-m[0]<120000)}
-  if(!o.p)return{lost:true,what:o.sc.what};const p=[o.p.x,o.p.y],d=Math.hypot(N.to[0]-p[0],N.to[1]-p[1]);
-  if(d<(q.near||.65))return{done:true,pos:p,d};
-  if(q.stuck&&N.dir&&d>1){N.fails++;const[a,b]=N.dir;N.hits=(N.hits||[]).filter(h=>t-h[0]<25000);const hn=N.hits.filter(h=>Math.hypot(h[1]-p[0],h[2]-p[1])<5).length,ks=[[.9,0]];N.hits.push([t,...p]);for(let e=.8;e<=hn*1.6;e+=.8)ks.push([.9,e],[.9,-e]);for(const[k,s]of ks){const x=Math.floor(p[0]+a*k-b*s),y=Math.floor(p[1]+b*k+a*s);if(x>=0&&y>=0&&x<W&&y<VISION.GH&&Math.hypot(x+.5-N.to[0],y+.5-N.to[1])>1&&!(N.trod[y*W+x]&&hn<3))N.marks.push([t,y*W+x])}if(N.fails>18)return{fail:'先へ進めません',pos:p,d}}
-  const bad=new Uint8Array(W*VISION.GH);for(const m of N.marks)bad[m[1]]=1;bad[Math.floor(p[1])*W+Math.floor(p[0])]=0;
-  const R0=q.lead&&d>4?VISION.route(N.grid,bad,p,N.to,N.trod):null,L=q.lead&&d>4?[p[0]+q.lead[0],p[1]+q.lead[1]]:p,okL=R0&&R0.cost[Math.floor(L[1])*W+Math.floor(L[0])]<5;if(okL){p[0]=L[0];p[1]=L[1]}
-  const R=R0&&!okL?R0:VISION.route(N.grid,bad,p,N.to,N.trod);if(!R.ok&&R.left>2.5)return{fail:'そこまで歩いて行ける道が見つかりません',pos:p,d};
-  const w=d<1.6?N.to:VISION.ahead(R.cost,R.path,p),dx=w[0]-p[0],dy=w[1]-p[1],l=Math.hypot(dx,dy)||1;N.dir=[dx/l,dy/l];
-  if(t-N.saved>10000){N.saved=t;S.set('grid',N.grid);S.set('trod',JSON.stringify(Object.keys(N.trod).map(Number).slice(-6000)))}
-  return{pos:[o.p.x,o.p.y],d,dir:[dx/l,-dy/l],len:l,steps:R.path.length}},
+ /* 道を全部決めて、曲がり角の一覧で返す */
+ async plan(q){const o=await look1(),N=NAV,t=Date.now(),W=VISION.GW;if(q.start){N.fails=0;N.hits=[];N.marks=N.marks.filter(m=>t-m[0]<600000)}N.to=q.to;
+  if(!o.p)return{lost:true,what:o.sc.what};let p=[o.p.x,o.p.y];const d=Math.hypot(N.to[0]-p[0],N.to[1]-p[1]);
+  if(q.stuck&&N.prog){N.fails++;N.hits=N.hits.filter(h=>t-h[0]<25000);const hn=N.hits.filter(h=>Math.hypot(h[1]-p[0],h[2]-p[1])<5).length,[a,b]=N.prog.dir,ks=[[.95,0]];N.hits.push([t,...p]);for(let e=.8;e<=hn*2.2;e+=.8)ks.push([.95,e],[.95,-e]);
+   for(const[k,s]of ks){const x=Math.floor(p[0]+a*k-b*s),y=Math.floor(p[1]+b*k+a*s),c=y*W+x;if(x<0||y<0||x>=W||y>=VISION.GH||Math.hypot(x+.5-N.to[0],y+.5-N.to[1])<1||N.trod[c]&&hn<1)continue;N.marks.push([t,c]);if(!s){N.objs[c]=(N.objs[c]||0)+1;S.set('objs',JSON.stringify(N.objs))}}     // 同じ所に2回当たったら、物があると覚える
+   if(N.fails>18)return{fail:'先へ進めません',pos:p,d}}
+  const bad=new Uint8Array(W*VISION.GH);for(const m of N.marks)bad[m[1]]=1;for(const c in N.objs)if(N.objs[c]>1)bad[c]=1;
+  const sg=N.signs.map(q=>[q.x,q.y]),R0=VISION.route(N.grid,bad,p,N.to,N.trod,sg);
+  if(q.lead&&d>3){const L=[p[0]+q.lead[0],p[1]+q.lead[1]];if(R0.cost[Math.floor(L[1])*W+Math.floor(L[0])]<5)p=L}
+  bad[Math.floor(p[1])*W+Math.floor(p[0])]=0;const R=VISION.route(N.grid,bad,p,N.to,N.trod,sg);if(!R.ok&&R.left>2.5)return{fail:'そこまで歩いて行ける道が見つかりません',pos:p,d};
+  if(R.ok)R.path[R.path.length-1]=N.to;const G=VISION.legs(N.grid,R.cost,R.path,p),pts=G.pts;N.prog={pts,at:t,dir:pts[1]?[(pts[1][0]-pts[0][0])/(Math.hypot(pts[1][0]-pts[0][0],pts[1][1]-pts[0][1])||1),(pts[1][1]-pts[0][1])/(Math.hypot(pts[1][0]-pts[0][0],pts[1][1]-pts[0][1])||1)]:[0,0]};
+  S.set('grid',N.grid);S.set('trod',JSON.stringify(Object.keys(N.trod).map(Number).slice(-6000)));
+  return{pos:[o.p.x,o.p.y],d,v:N.v,legs:pts.slice(1).map((b,i)=>{const x=b[0]-pts[i][0],y=b[1]-pts[i][1],l=Math.hypot(x,y)||.01;return[+(x/l).toFixed(3),+(-y/l).toFixed(3),+l.toFixed(2),G.run[i]&&!o.sc.craft&&l>6?1:0]})}},
+ /* 決めた道の上にいるか */
+ async track(){const o=await look1(),N=NAV,t=Date.now();if(!o.p||!N.prog)return{lost:true,what:o.sc.what};const p=[o.p.x,o.p.y],P=N.prog.pts;let off=1e9,s=0,at=0,leg=0,corner=0;
+  for(let i=0;i+1<P.length;i++){const a=P[i],b=P[i+1],l=Math.hypot(b[0]-a[0],b[1]-a[1])||.01,u=Math.max(0,Math.min(1,((p[0]-a[0])*(b[0]-a[0])+(p[1]-a[1])*(b[1]-a[1]))/l/l)),d=Math.hypot(p[0]-a[0]-(b[0]-a[0])*u,p[1]-a[1]-(b[1]-a[1])*u);if(d<off-.05){off=d;at=s+u*l;leg=i;corner=l*(1-u);N.prog.dir=[(b[0]-a[0])/l,(b[1]-a[1])/l]}s+=l}
+  const h=N.hist.find(x=>t-x[0]<=900),mv=h?Math.hypot(p[0]-h[1],p[1]-h[2]):0,dt=h?(t-h[0])/1000:0;
+  return{pos:p,d:Math.hypot(N.to[0]-p[0],N.to[1]-p[1]),off:+off.toFixed(2),s:+at.toFixed(2),leg,corner:+corner.toFixed(2),moved:+mv.toFixed(2),over:dt,dir:[N.prog.dir[0],-N.prog.dir[1]]}},
+ async speed(q){const k=q.run?'r':'w';if(q.v>2&&q.v<9){NAV.v[k]=+(NAV.v[k]*.6+q.v*.4).toFixed(2);S.set('speed',JSON.stringify(NAV.v))}return NAV.v},
+ async signs(){await look1();return{signs:NAV.signs.map(q=>[q.name||'？',q.x,q.y]),objs:Object.keys(NAV.objs).filter(c=>NAV.objs[c]>1).map(c=>[c%VISION.GW,c/VISION.GW|0])}},
  async wait(q){const t=Date.now(),max=Math.min(q.max||5,20)*1000;let n=0,o;for(;;){o=await look1();const ok=q.for==='shown'?o.sc.what!=='読み込み':q.for==='change'?false:q.for.split('|').includes(o.sc.what)||q.for.includes('文が止まる')&&(o.sc.what==='文の終わり'||o.sc.what==='選択肢'||o.map||o.sc.idle);n=ok?n+1:0;if(n>=(q.hold||2)||Date.now()-t>max)return{ok:n>=(q.hold||2),what:o.sc.what,ms:Date.now()-t,pos:o.p?[o.p.x,o.p.y]:null};await sleep(60)}},
  async mark(){const o=await look1();NAV.shot=o.s.slice();return{ok:true}},
  async diff(q){const o=await look1();return{diff:NAV.shot?VISION.diff(NAV.shot,o.s,q.box):null}},

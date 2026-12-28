@@ -25,7 +25,7 @@ function draw(){g.fillStyle=G.mode==='black'?'#060606':'#3a5a8a';g.fillRect(0,0,
  if(G.mode==='room'){g.fillStyle='#c08040';g.fillRect(200,100,1500,800);return}
  g.fillStyle='rgb(252,251,226)';g.fillRect(1494,746,400,304);g.fillStyle='rgb(138,220,186)';g.fillRect(1503,755,381,286);rect(30,20,82,65,'rgb(57,127,57)');rect(34,58,76,8,'rgb(190,171,99)');rect(80,20,6,65,'rgb(138,220,186)');rect(80,60,6,4,'rgb(125,120,112)');rect(60,30,5,6,'rgb(255,175,0)');rect(96,50,8,5,'rgb(255,175,0)');
  const px=CX+(G.x-32)*K,py=CY+(G.y-.4-16)*K-.8;g.fillStyle='rgb(252,251,226)';g.beginPath();g.arc(px,py-22,16,0,7);g.fill();g.fillStyle='rgb(255,100,25)';g.beginPath();g.arc(px,py-22,13,Math.PI,0);g.lineTo(px,py);g.closePath();g.fill();g.fillStyle='rgb(252,251,226)';g.beginPath();g.arc(px,py-22,4.5,0,7);g.fill()}
-G.run=t=>{const L=[];let keep='';for(const s of t.split(/[\n;]/).map(x=>x.trim()).filter(Boolean)){const[a,b]=s.split(/\s+/),m=a.match(/^l\((-?\d+),(-?\d+)\)$/);if(a==='wait')L.push([0,0,+b,'']);else if(m)L.push([+m[1]/100,+m[2]/100,+b,'']);else if(a!=='free')L.push([0,0,+(b||.1),a])}G.q=L;G.log.push(t)};
+G.run=t=>{const L=[];let keep='';for(const s of t.split(/[\n;]/).map(x=>x.trim()).filter(Boolean)){const[a,b]=s.split(/\s+/),m=a.match(/^l\((-?\d+),(-?\d+)\)(\+B)?$/);if(a==='wait')L.push([0,0,+b,'']);else if(m){const k=m[3]?1.42:1;L.push([m[1]/100*k,m[2]/100*k,+b,''])}else if(a!=='free')L.push([0,0,+(b||.1),a])}G.q=L;G.log.push(t)};
 const key=k=>{if(k==='A'&&G.mode==='map'&&Math.abs(G.x-100)<1.2&&G.y<56.2&&G.y>54.9)go('black',900,'room');else if(k==='B'&&G.mode==='talk'){G.said++;if(G.said>=G.talk.length){G.mode='pick'}}else if(G.mode==='pick'){if(k==='DOWN')G.pick=Math.min(1,G.pick+1);if(k==='UP')G.pick=Math.max(0,G.pick-1);if(k==='A'){G.chose=G.opts[G.pick];go('black',400,'map')}}};
 const go=(m,ms,n)=>{G.mode=m;setTimeout(()=>{G.mode=n;if(n==='room')G.in=1},ms)};
 setInterval(()=>{const n=performance.now();let dt=Math.min(.1,(n-G.t)/1000);G.t=n;let sx=0,sy=0;if(G.q.length){const c=G.q[0];if(c[3]&&!c[4]){c[4]=1;key(c[3])}sx=c[0];sy=c[1];c[2]-=dt;if(c[2]<=0)G.q.shift()}
@@ -44,13 +44,13 @@ try:
     with sync_playwright() as p:
         br = p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"]); c = br.new_context(viewport={"width": 1000, "height": 640}); a = c.new_page(); er = []; a.on("pageerror", lambda e: er.append(str(e)))
         a.add_init_script(GAME); a.route("**/fakecmd", cmds); a.route("**/ocr/ocr.js", lambda r: r.fulfill(body=OCRJS, content_type="text/javascript"))
-        a.goto(B + "/screen#" + ID); a.evaluate("()=>{role='src';S.set('role','src');start()}"); a.wait_for_function("vt&&document.querySelector('#s1').textContent.includes('見えます')", timeout=15000)
+        a.goto(B + "/screen#" + ID); a.evaluate("()=>{role='src';S.set('role','src');start()}"); [a.wait_for_timeout(300) for _ in range(60) if not a.evaluate("!!vt&&document.querySelector('#s1').textContent.includes('見えます')")]
         def call(name, **x):
             r = a.evaluate("async([k,n,x])=>(await(await fetch('/mcp/'+k,{method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:n,arguments:x}})})).json()).result", [KEY, name, x]); t = r["content"][0]["text"]
             try: return json.loads(t)
             except ValueError: return t
         G = lambda k: a.evaluate("G." + k)
-        s = call("see"); print("  ", s); ok(s["what"] == "歩ける" and abs(s["pos"][0] - 50) < .7 and abs(s["pos"][1] - 40) < .7, "地図のピンから、今の場所が1マス以内で分かる")
+        a.wait_for_timeout(500); s = call("see"); print("  ", s, er); ok(s["what"] == "歩ける" and abs(s["pos"][0] - 50) < .7 and abs(s["pos"][1] - 40) < .7, "地図のピンから、今の場所が1マス以内で分かる")
         s = call("see", text=True); ok("AM 0:24（あやしい）" in s["text"], "読めた文字を返し、自信がない所は印を付ける")
         m = call("island"); ok("=" in m and "~" in m and "h" in m and ":" in m, "島の水、橋、道、家が、文字の地図になる")
         call("places", save="家", at=[100, 57]); ok(call("places") == {"家": [100, 57]}, "場所に名前を付けて覚える")

@@ -33,7 +33,7 @@ TESTS = {
     "walk": (PY + " tests/walk.py", RELAY),
     **{"ui-1%s" % k: (PY + " tests/ui.py", {"UI_PART": "1", "UI_HALF": k, "NOTICE": "15"}) for k in "ab"},      # GitHubの機械は3Dの描画が遅いので、細かく手分けする
     **{"ui-%d" % i: (PY + " tests/ui.py", {"UI_PART": str(i), "NOTICE": "15"}) for i in (2, 4)},
-    **{"ui-3%s" % k: (PY + " tests/ui.py", {"UI_PART": "3", "UI_PAGES": "%d/6" % i}) for i, k in enumerate("abcdef")},      # 管理のページ
+    **{"ui-3%s" % k: (PY + " tests/ui.py", {"UI_PART": "3", "UI_PAGES": "%d/9" % i}) for i, k in enumerate("abcdefghi")},      # 管理のページ
     "new4": (PY + " tests/new4.py", CUSTOM),
 }
 LIMIT = int(os.environ.get("LIMIT", 420))         # これより長くかかったら止めて、不合格にする（秒）
