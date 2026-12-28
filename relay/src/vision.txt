@@ -27,10 +27,10 @@ function kind(r,g,b){
  if(near(r,g,b,57,127,57,24)||near(r,g,b,86,146,86,16))return'.';
  if(near(r,g,b,190,171,99,24))return':';
  if(near(r,g,b,251,234,148,22))return's';
- if(near(r,g,b,115,121,148,20))return'*';
+ if(near(r,g,b,115,121,150,16)&&b-r>18)return'*';
  if(g>r+38&&g>b+38)return'^';
  if(near(r,g,b,172,154,122,14))return'#';
- if(Math.abs(r-g)<16&&Math.abs(g-b)<22&&r>104&&r<142)return'=';
+ if(r>=104&&r<152&&g>=104&&g<154&&b>=74&&b<128&&Math.abs(r-g)<34)return'=';
  if(near(r,g,b,206,214,142,26))return'|';
  if(r>225&&g>150&&g<200&&b<60||r>225&&g<150&&b>120&&b<215)return'h';
  if(r<96&&g<90&&b<84||r>238&&g>238&&b>236)return'o';
@@ -43,7 +43,7 @@ function cells(m,old,box){const out=(old&&old.length===GW*GH?old:'?'.repeat(GW*G
  return out.join('')}
 
 /* ---- 道選び。A*。止まった所は bad に覚えて、よけて通る */
-const COST={'.':1.15,':':1,'s':1.35,'=':1,'#':1,'o':3.5,'?':3,'|':99,'^':99,'h':99,'~':99,'*':99};
+const COST={'.':1.15,':':1,'s':1.35,'=':1,'#':1,'o':8,'?':3,'|':99,'^':99,'h':99,'~':99,'*':99};
 function route(grid,bad,from,to,extra){const W=GW,N=GW*GH,cost=new Float32Array(N);
  for(let i=0;i<N;i++){let c=COST[grid[i]]||99;if(bad&&bad[i])c=99;cost[i]=c}
  for(const i of extra||[])cost[i]=1;
@@ -60,7 +60,7 @@ function route(grid,bad,from,to,extra){const W=GW,N=GW*GH,cost=new Float32Array(
  const got=done[e]&&g[e]<1e9,p=[];for(let i=got?e:near0;i>=0;i=via[i])p.push([i%W+.5,(i/W|0)+.5]);p.reverse();
  return{ok:!!got,path:p,left:got?0:nd,cost}}
 /* まっすぐ歩ける所まで、先のマスを1つ選ぶ */
-function ahead(cost,path,pos){const free=(x,y)=>{const i=Math.floor(y)*GW+Math.floor(x);return cost[i]<99};
+function ahead(cost,path,pos){const end=path[path.length-1]||pos,inside=cost[Math.floor(pos[1])*GW+Math.floor(pos[0])]>5;const free=(x,y)=>{const i=Math.floor(y)*GW+Math.floor(x);return cost[i]<5||cost[i]<99&&(inside||Math.hypot(x-end[0],y-end[1])<4.5)};   // 建物の印の中は、行き先のそばだけ通る
  let k=0,b=1e9;path.forEach((p,i)=>{const d=Math.hypot(p[0]-pos[0],p[1]-pos[1]);if(d<b){b=d;k=i}});let pick=Math.min(k+1,path.length-1);
  for(let j=pick+1;j<path.length&&j<k+26;j++){const[a,c]=path[j],n=Math.ceil(Math.hypot(a-pos[0],c-pos[1])*3);let ok=true;
   for(let i=1;i<=n&&ok;i++){const x=pos[0]+(a-pos[0])*i/n,y=pos[1]+(c-pos[1])*i/n;ok=free(x,y)&&free(x-.38,y)&&free(x+.38,y)&&free(x,y-.38)&&free(x,y+.38)}
