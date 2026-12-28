@@ -16,7 +16,7 @@ w.on('message',m=>{if(m=='pong')return;const[,n,...b]=String(m).split(' ');const
 # にせの島：横128×縦104マス。水の川に橋が1つ、家、地図に無い見えない箱が1つ
 GAME = r'''
 (()=>{const C=document.createElement('canvas');C.width=1920;C.height=1080;const g=C.getContext('2d');const CX=1586.5,CY=797.75,K=3.003;
-const G=window.G={x:50,y:40,vx:0,vy:0,q:[],mode:'map',said:0,pick:0,t:performance.now(),log:[],box:[73,38,3,5],talk:['しずえ：こんばんは','きょうは　なにを　しますか？'],opts:['はなす','さようなら'],chose:null};
+const G=window.G={x:50,y:40,vx:0,vy:0,q:[],mode:'map',said:0,pick:0,t:performance.now(),log:[],box:[73,38,3,5],talk:['しずえ：こんばんは','きょうは　なにを　しますか？'],opts:['はなす','さようなら'],chose:null,late:350};
 const solid=(x,y)=>{if(y<20||y>85||x<30||x>112)return 1;if(x>=80&&x<86&&!(y>=60&&y<64))return 1;if(x>=60&&x<65&&y>=30&&y<36)return 1;const b=G.box;return x>=b[0]&&x<b[0]+b[2]&&y>=b[1]&&y<b[1]+b[3]||x>=96&&x<104&&y>=50&&y<55};
 const rect=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(CX+(x-32)*K,CY+(y-16)*K,w*K,h*K)};
 function draw(){g.fillStyle=G.mode==='black'?'#060606':'#3a5a8a';g.fillRect(0,0,1920,1080);if(G.mode==='black')return;
@@ -30,9 +30,9 @@ const key=k=>{if(k==='A'&&G.mode==='map'&&Math.abs(G.x-100)<1.2&&G.y<56.2&&G.y>5
 const go=(m,ms,n)=>{G.mode=m;setTimeout(()=>{G.mode=n;if(n==='room')G.in=1},ms)};
 setInterval(()=>{const n=performance.now();let dt=Math.min(.1,(n-G.t)/1000);G.t=n;let sx=0,sy=0;if(G.q.length){const c=G.q[0];if(c[3]&&!c[4]){c[4]=1;key(c[3])}sx=c[0];sy=c[1];c[2]-=dt;if(c[2]<=0)G.q.shift()}
  if(G.mode==='room'&&sy<-.5&&G.in){G.in=0;G.x=100;G.y=56.5;go('black',700,'map')}
- const k=Math.min(1,dt*7);G.vx+=(sx*3.7-G.vx)*k;G.vy+=(-sy*3.7-G.vy)*k;if(G.mode==='map'){const x=G.x+G.vx*dt,y=G.y+G.vy*dt;if(!solid(x+Math.sign(G.vx)*.3,G.y))G.x=x;if(!solid(G.x,y+Math.sign(G.vy)*.3))G.y=y}draw()},16);
+ const k=Math.min(1,dt*4);G.vx+=(sx*3.7-G.vx)*k;G.vy+=(-sy*3.7-G.vy)*k;if(G.mode==='map'){const x=G.x+G.vx*dt,y=G.y+G.vy*dt;if(!solid(x+Math.sign(G.vx)*.3,G.y))G.x=x;if(!solid(G.x,y+Math.sign(G.vy)*.3))G.y=y}draw()},16);
 const st=C.captureStream(30);draw();navigator.mediaDevices.enumerateDevices=async()=>[{kind:'videoinput',deviceId:'x',groupId:'g',label:'USB Capture HDMI'}];navigator.mediaDevices.getUserMedia=async c=>{if(c.audio)throw new Error('no');return new MediaStream(st.getVideoTracks().map(t=>t.clone()))};
-setInterval(async()=>{try{for(const l of(await(await fetch('/fakecmd')).text()).split('\n'))if(l)G.run(JSON.parse(l))}catch{}},30)})();
+setInterval(async()=>{try{for(const l of(await(await fetch('/fakecmd')).text()).split('\n'))if(l)setTimeout(()=>G.run(JSON.parse(l)),G.late)}catch{}},30)})();
 '''
 OCRJS = "window.OCR={async load(){},async read(c){const t=G.mode==='pick'&&c.width<600?G.opts.map((t,i)=>({text:t,conf:.99,box:[80,75+i*82,200,40]})):G.mode==='talk'||G.mode==='pick'?[{text:G.talk[Math.min(G.said,G.talk.length-1)],conf:.98,box:[10,60,300,40]}]:[{text:'AM 0:24',conf:.5,box:[60,900,200,50]}];return{lines:t,ms:1}}}"
 seen = [0]
@@ -56,12 +56,12 @@ try:
         call("places", save="家", at=[100, 57]); ok(call("places") == {"家": [100, 57]}, "場所に名前を付けて覚える")
         ok("覚えていません" in call("go", to="どこか"), "知らない場所には行かない")
         t = time.time(); s = call("go", at=[74.5, 47]); t = time.time() - t; print("   %.1f秒" % t, s, G("x"), G("y")); ok(s["ok"] and abs(G("x") - 74.5) < 1.1 and abs(G("y") - 47) < 1.1, "見えない箱があっても、よけて着く")
-        t = time.time(); s = call("go", to="家", enter=True); t = time.time() - t; n = len(G("log")); print("   %.1f秒 操作%d回" % (t, n), s); ok(s.get("inside") and G("mode") == "room", "橋を渡って家の前へ行き、中に入る"); ok(t < 40, "遠回りしない")
+        t = time.time(); s = call("go", to="家", enter=True); t = time.time() - t; n = len(G("log")); print("   %.1f秒 操作%d回" % (t, n), s); ok(s.get("inside") and G("mode") == "room", "橋を渡って家の前へ行き、中に入る"); ok(t < 45, "通信が0.35秒遅れても、行きすぎてうろうろしない")
         s = call("leave"); ok(s["ok"] and G("mode") == "map", "外へ出る")
         a.evaluate("G.x=50;G.y=40;G.box=[0,0,0,0]"); a.wait_for_timeout(300); s = call("go", at=[90, 75]); ok(s["ok"] and G("x") > 86, "川は橋からだけ渡る"); s = call("go", at=[83, 30]); ok(not s["ok"], "水の上へは行かない")
         a.evaluate("G.mode='talk'"); a.wait_for_timeout(200); s = call("see"); ok(s["what"] == "文の終わり" and s["pos"] is None, "会話の画面だと分かる")
         s = call("talk"); print("  ", s); ok(s["said"][:2] == ["しずえ：こんばんは", "きょうは　なにを　しますか？"] and s["choice"] == ["はなす", "さようなら"] and s["pick"] == "はなす" and G("chose") is None, "会話を読んで進め、選ぶ所で止まる")
-        s = call("choose", text="おかね"); ok(not s["ok"] and G("chose") is None, "無い選択肢は押さない"); s = call("choose", text="さようなら"); a.wait_for_timeout(300); ok(s["ok"] and G("chose") == "さようなら", "選んだものだけを押す")
+        s = call("choose", text="おかね"); ok(not s["ok"] and G("chose") is None, "無い選択肢は押さない"); s = call("choose", text="さようなら"); a.wait_for_timeout(700); ok(s["ok"] and G("chose") == "さようなら", "選んだものだけを押す")
         s = call("rules"); ok("島クリエイター" in s["topics"] and "崖" in json.dumps(call("rules", topic="島クリエイター"), ensure_ascii=False), "決まりのメモを引ける")
         a.wait_for_timeout(500); a.evaluate("G.mode='black'"); a.wait_for_timeout(300); s = call("go", at=[60, 60]); ok(not s["ok"] and "地図" in s["why"], "地図が見えないときは、歩かずに止まる")
         ok(not er, "画面のエラーなし"); er and print(er); br.close()
