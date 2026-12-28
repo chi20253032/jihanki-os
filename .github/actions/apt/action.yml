@@ -1,0 +1,27 @@
+name: 道具を入れる
+description: apt の道具を、控え（.deb）から入れる。控えが無いか古ければ、ふつうに取ってくる
+inputs:
+  name: { description: 控えの名前。packages を変えたら、数字を増やす, required: true }
+  packages: { description: 入れるもの, required: true }
+runs:
+  using: composite
+  steps:
+    - id: c
+      uses: actions/cache@v4
+      with:
+        path: ~/debs-${{ inputs.name }}
+        key: debs-ubuntu24.04-${{ inputs.name }}
+    - shell: bash
+      env:
+        D: ${{ inputs.name }}
+        P: ${{ inputs.packages }}
+        HIT: ${{ steps.c.outputs.cache-hit }}
+      run: |
+        d=$HOME/debs-$D; mkdir -p "$d"
+        sudo rm -f /var/lib/man-db/auto-update      # 説明書の作り直しはいらない
+        if [ "$HIT" = true ] && sudo apt-get install -y -qq "$d"/*.deb > /tmp/apt.log 2>&1; then echo "控えから入れました"; exit 0; fi
+        [ "$HIT" = true ] && { echo "::warning::控えの道具が合わないので、取り直します（$D）。毎回出るときは、控えの名前の数字を増やしてください"; tail -5 /tmp/apt.log; }
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --download-only $P
+        cp /var/cache/apt/archives/*.deb "$d"/
+        sudo apt-get install -y -qq $P > /tmp/apt.log 2>&1 || { tail -30 /tmp/apt.log; exit 1; }

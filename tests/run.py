@@ -5,7 +5,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import release
 KEY = "k" * 64
-PORT = 8310
+PORT = int(os.environ.get("PORT", 8310))
+HEAP = "460k"
 MOCK = {
 "machine.py": '''
 import sys, os
@@ -97,7 +98,7 @@ class Pico:
         self.p = None
 
     def start(self):
-        self.p = subprocess.Popen([os.environ.get("MICROPYTHON", "micropython"), "-X", "heapsize=460k", "main.py"], cwd=self.d, stdout=self.log, stderr=self.log,
+        self.p = subprocess.Popen([os.environ.get("MICROPYTHON", "micropython"), "-X", "heapsize=" + HEAP, "main.py"], cwd=self.d, stdout=self.log, stderr=self.log,
                                   env={**os.environ, "MICROPYPATH": ".frozen:" + str(self.d / "mock")})
 
     def boot(self):
@@ -156,7 +157,10 @@ def ok(cond, what):
     n += 1; print("OK", what)
 
 
+PARTS = ("setup", "main", "deep", "update")      # 独立して試せるまとまり。何も付けなければ、これまでどおり全部を続けて試す
 def main():
+    want = sys.argv[1:] or list(PARTS)
+    if set(want) - set(PARTS): raise SystemExit("NG まとまりの名前は %s です" % "、".join(PARTS))
     t = pathlib.Path(tempfile.mkdtemp())
     d = t / "pico"; (d / "mock").mkdir(parents=True); (d / "data").mkdir()
     for k, v in MOCK.items(): (d / "mock" / k).write_text(v)
@@ -173,13 +177,19 @@ def main():
             super().do_GET()
     H.fail = 0; H.slow = 0; H.got = []; main.H = H
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
-    setup_scenario(d)
+    if "setup" in want: setup_scenario(d)
+    if want == ["setup"]: print("\n全部OK（%d項目）" % n); return
     shutil.rmtree(d / "data"); (d / "data").mkdir()
     (d / "data/config.json").write_text(json.dumps({"wifi_ssid": "x", "wifi_pass": "x", "update_key": KEY, "setup_code": "123456", "port": PORT, "test": True, "guest_dns": PORT + 2,
         "health_wait": 2, "notice": 1, "backup_wait": 1, "power_step": 1, "friends_step": 2, "sensor_wait": 200, "servo_hold": 1, "update_url": "http://127.0.0.1:%d/" % srv.server_port}))
     p = Pico(d); p.boot()
     try:
-        scenario(p, d, rel)
+        A, U = scenario(p, d) if "main" in want else people()
+        cf0 = json.loads((d / "data/config.json").read_text())
+        if "deep" in want:
+            deep(p, d, A, U, cf0)          # 控えから戻すので、ログインし直す
+            A = call("POST", "/api/login", {"name": "おや", "pw": "secret1"})["_sid"]; U = call("POST", "/api/login", {"name": "こ", "pw": "secret2"})["_sid"]
+        if "update" in want: update(p, d, rel, A, U, cf0)
     finally:
         if p.p.poll() is None: p.kill()
     print("\n全部OK（%d項目）" % n)
@@ -219,7 +229,15 @@ def setup_scenario(d):
         if p.p.poll() is None: p.kill()
 
 
-def scenario(p, d, rel):
+def people():
+    """「main」をとばすときの下ごしらえ。使う人を2人作り、1本売っておく"""
+    A = call("POST", "/api/register", {"name": "おや", "pw": "secret1", "code": "123456"})["_sid"]; U = call("POST", "/api/register", {"name": "こ", "pw": "secret2"})["_sid"]
+    call("POST", "/api/admin/lane", {"i": 1, "stock": 9}, A)
+    if not call("POST", "/api/buy", {"lane": 1, "price": 0, "p": "お～いお茶", "rid": "p0"}, U).get("ok"): raise SystemExit("NG 下ごしらえの販売")
+    return A, U
+
+
+def scenario(p, d):
     # 画面
     with OPEN.open("http://127.0.0.1:%d/" % PORT) as f: ok(f.status == 200 and f.headers["Content-Encoding"] == "gzip" and len(f.read()) > 1000, "画面が開く")
     # アカウント
@@ -416,9 +434,12 @@ def scenario(p, d, rel):
     x = call("GET", "/api/admin", sid=A); ok(x["safe"] and not any(r["on"] for r in x["apps"]) and any("セーフモード" in m for m in x["alerts"]) and call("POST", "/api/buy", {**Q, "rid": "sf"}, U).get("ok"), "3回続けて止まったら、出すだけで起動する")
     p.kill(); p.boot(); ok(not call("GET", "/api/admin", sid=A)["safe"], "普通に再起動すれば元に戻る")
     ok(all("○" not in r["about"] for r in x["apps"]), "アプリの説明がある")
-    deep(p, d, A, U, cf0)          # 控えから戻すので、ログインし直す
-    A = call("POST", "/api/login", {"name": "おや", "pw": "secret1"})["_sid"]; U = call("POST", "/api/login", {"name": "こ", "pw": "secret2"})["_sid"]
-    # 更新
+    return A, U
+
+
+def update(p, d, rel, A, U, cf0):
+    """更新、自動修復、前の版へ戻る"""
+    Q = {"lane": 1, "price": 0, "p": "お～いお茶"}
     time.sleep(3)
     release.release(rel, 0, KEY); ok("古い版" in call("POST", "/api/admin/update_check", {}, A)["error"], "古い版への更新を断る")
     release.release(rel, 2, KEY); m = json.loads((rel / "manifest.json").read_text())

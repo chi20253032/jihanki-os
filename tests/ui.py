@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""本物の画面を2人ぶん開き、再起動中の表示と予約を試す（要 playwright）"""
-import json, pathlib, shutil, sys, tempfile, time
+"""本物の画面を2人ぶん開き、再起動中の表示と予約を試す（要 playwright）。UI_PART=1,2 とすると、そのまとまり（1〜4）だけを試す。
+管理のページは多いので、UI_PAGES=0/2 と 1/2 のように、手分けして開ける"""
+import json, os, pathlib, shutil, sys, tempfile, time
 import run
 from run import call, ok, release
 from playwright.sync_api import sync_playwright
-run.PORT = PORT = 8350
+run.PORT = PORT = int(os.environ.get("PORT", 8350)); PART = {int(x) for x in os.environ.get("UI_PART", "1,2,3,4").split(",")}; PG, OF = (int(x) for x in os.environ.get("UI_PAGES", "0/1").split("/"))
 SHOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp())
 t = pathlib.Path(tempfile.mkdtemp()); d = t / "pico"; (d / "mock").mkdir(parents=True); (d / "data").mkdir()
 for k, v in run.MOCK.items(): (d / "mock" / k).write_text(v)
@@ -38,37 +39,47 @@ with sync_playwright() as pw:
         try: _has(g, s, ms)
         except Exception: print("--- 無い:", s, "/", g.inner_text("body")[:500].replace("\n", "|"), "/", g.evaluate("[document.querySelector('#toast').textContent,document.querySelector('#got').innerText,localStorage.rsv||'',JSON.stringify(window.P||0)]"), sold(), getattr(g, "errs", "")); raise
     a, c = user("おや", "secret1"), user("こども", "secret2")
-    off(); has(a, "もうすぐ再起動します"); has(c, "もうすぐ再起動します"); ok(True, "再起動の前に、開いている全員に知らせる")
-    hold(a); has(a, "予約しました"); P.p.wait(30); has(c, "再起動しています"); has(c, "あと"); hold(c); has(c, "予約:"); has(a, "再起動しています"); a.wait_for_timeout(700); a.screenshot(path=SHOT / "away.png"); ok(sold() == 0, "再起動中も予約できる")
-    P.boot(); has(a, "が出ます"); a.wait_for_timeout(300); a.screenshot(path=SHOT / "count.png"); done(a); done(c)
-    ok(sold() == 1 and stock() == 0, "最後の1本を2人が予約しても、出るのは1本だけ")
-    ok(all(g.evaluate("localStorage.rsv===undefined") for g in (a, c)), "どちらの予約も片づく")
-    put(5); a.wait_for_timeout(9000)
-    P.kill(); has(a, "つなぎ直しています"); a.screenshot(path=SHOT / "lost.png"); hold(a); has(a, "予約:"); ctx = a.context; a.close(); P.boot(); a = ctx.new_page(); a.errs = []; a.on("pageerror", lambda e: a.errs.append(str(e))); a.goto("http://127.0.0.1:%d/" % PORT); has(a, "が出ます"); done(a); ok(sold() == 2 and stock() == 4, "急に止まっても、画面を開き直しても、1本だけ出る")
-    off(); has(a, "もうすぐ"); a.wait_for_timeout(300); hold(a); has(a, "予約:"); a.click("#rx"); P.p.wait(30); P.boot(); a.wait_for_timeout(9000); ok(sold() == 2, "取り消した予約は出ない")
-    off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); P.p.wait(30); P.boot(); a.wait_for_function("()=>{const b=document.querySelector('#got button');if(b&&!document.querySelector('#got').hidden&&b.textContent==='やめる'){b.click();return true}}", polling=50); done(a); a.wait_for_timeout(4000); ok(sold() == 2, "数えている間に「やめる」で止まる")
-    off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); a.evaluate("()=>{const r=JSON.parse(localStorage.rsv);r.at-=11*60e3;localStorage.rsv=JSON.stringify(r)}"); P.p.wait(30); P.boot(); done(a); ok(sold() == 2 and a.evaluate("localStorage.rsv===undefined"), "10分たった予約は出ない")
-    # 予約が消えたあと、自販機の様子が何も変わらなくても、ボタンはまた押せる
-    a.wait_for_timeout(9000); a.evaluate("()=>{localStorage.rsv=JSON.stringify({i:0,p:'x',price:0,uid:'x',at:Date.now()-11*60e3,rid:'old',sent:false})}"); a.reload(); a.wait_for_selector("#hold"); a.wait_for_function("()=>localStorage.rsv===undefined", timeout=20000); a.wait_for_timeout(1500)
-    ok(a.evaluate("!document.querySelector('#hold').disabled"), "予約が消えたら、ボタンがすぐ押せるようになる")
-    a2 = ctx.new_page(); a2.goto("http://127.0.0.1:%d/" % PORT); a2.wait_for_selector("#hold"); a.bring_to_front()
-    off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); P.p.wait(30); P.boot(); done(a); done(a2); a2.close(); ok(sold() == 3 and stock() == 3, "同じ人が画面を2枚開いていても、出るのは1本だけ")
-    a.wait_for_function("document.querySelector('#got').hidden&&document.querySelector('#hold span').textContent.includes('長押しで')", timeout=40000); run._until(lambda: call("GET", "/api/state")["busy"] == ""); a.wait_for_timeout(5000); hold(a); has(a, "をどうぞ"); ok(sold() == 4, "そのあとの普通の購入も動く")
-    ok(not a.errs if hasattr(a, "errs") else True, "画面のエラーなし"); ok(not c.errs, "もう1人の画面もエラーなし")
-    # 管理のページを全部開いて、エラーと旧い言葉がないかを見る
-    call("POST", "/api/admin/guest", {"guest_on": True}, A)
-    a.wait_for_function("document.querySelector('#got').hidden"); a.wait_for_timeout(800); a.click('nav button[data-v="me"]'); has(a, "もらったもの"); a.wait_for_timeout(1500); a.screenshot(path=SHOT / "me.png"); words = a.inner_text("#page")
-    a.click('nav button[data-v="admin"]'); a.wait_for_selector(".app"); a.screenshot(path=SHOT / "admin.png"); ids = a.evaluate("[...document.querySelectorAll('.app')].map(b=>b.dataset.a)")
-    for i in ids:
-        a.click('.app[data-a="%s"]' % i); a.wait_for_timeout(1500); words += a.inner_text("#page"); a.screenshot(path=SHOT / ("a_%s.png" % i), full_page=True); a.click("#back"); a.wait_for_selector(".app")
-    a.click('.app[data-a="users"]'); a.wait_for_selector("[data-id]"); a.click("[data-id]"); a.wait_for_timeout(500); words += a.inner_text("#dlg")
-    old = [w for w in ("ポイント", "残高", "買", "売上", "返金", "有料", "値段", "無料") if w in words.replace("買い物リスト", "")]; ok(not old and len(ids) >= 12, "管理のページが全部開き、お金の言葉が残っていない %s" % old); ok(not a.errs if hasattr(a, "errs") else True, "管理のページもエラーなし")
-    a.click("#dlg [data-x]"); a.click("#back"); a.wait_for_selector("#ed"); a.wait_for_timeout(1500); a.click("#ed"); a.wait_for_timeout(600); a.evaluate("scrollTo(0,0)"); q = a.locator("#home .app"); f, t = q.nth(0).bounding_box(), q.nth(4).bounding_box()
-    a.mouse.move(f["x"] + 30, f["y"] + 30); a.mouse.down(); a.mouse.move(t["x"] + 40, t["y"] + 40, steps=8); a.mouse.up(); a.click("#ed"); a.reload(); a.wait_for_selector("#hold"); a.click('nav button[data-v="admin"]'); a.wait_for_selector("#home")
-    ok(a.evaluate("[...document.querySelectorAll('#home .app')].findIndex(b=>b.dataset.a==='%s')" % ids[0]) == 4, "ホームのアイコンを並べ替え、読み直しても残る")
-    for k in ("spring", "summer", "autumn", "halloween", "winter", "xmas", "newyear"):
-        call("POST", "/api/admin/settings", {"theme": k}, A)
-        if k in ("spring", "winter"): a.click('nav button[data-v="shop"]'); a.wait_for_timeout(15000); a.screenshot(path=SHOT / ("t_%s.png" % k))
-    n = b.new_context(viewport={"width": 390, "height": 844}).new_page(); n.errs = []; n.on("pageerror", lambda e: n.errs.append(str(e))); n.add_init_script("document.addEventListener('DOMContentLoaded',()=>new MutationObserver(()=>window.bootSeen=(window.bootSeen||0)+1).observe(document.querySelector('#boot'),{attributes:true,attributeFilter:['hidden']}))"); n.goto("http://127.0.0.1:%d/" % PORT)
-    n.wait_for_function("()=>window.bootSeen>=2&&document.querySelector('#boot').hidden", timeout=60000); ok(not n.errs and not a.errs, "起動の演出が出て、ひとりでに消える")
+    if 1 in PART:       # 再起動と予約
+        off(); has(a, "もうすぐ再起動します"); has(c, "もうすぐ再起動します"); ok(True, "再起動の前に、開いている全員に知らせる")
+        hold(a); has(a, "予約しました"); P.p.wait(30); has(c, "再起動しています"); has(c, "あと"); hold(c); has(c, "予約:"); has(a, "再起動しています"); a.wait_for_timeout(700); a.screenshot(path=SHOT / "away.png"); ok(sold() == 0, "再起動中も予約できる")
+        P.boot(); has(a, "が出ます"); a.wait_for_timeout(300); a.screenshot(path=SHOT / "count.png"); done(a); done(c)
+        ok(sold() == 1 and stock() == 0, "最後の1本を2人が予約しても、出るのは1本だけ")
+        ok(all(g.evaluate("localStorage.rsv===undefined") for g in (a, c)), "どちらの予約も片づく")
+        put(5); a.wait_for_timeout(9000)
+        P.kill(); has(a, "つなぎ直しています"); a.screenshot(path=SHOT / "lost.png"); hold(a); has(a, "予約:"); ctx = a.context; a.close(); P.boot(); a = ctx.new_page(); a.errs = []; a.on("pageerror", lambda e: a.errs.append(str(e))); a.goto("http://127.0.0.1:%d/" % PORT); has(a, "が出ます"); done(a); ok(sold() == 2 and stock() == 4, "急に止まっても、画面を開き直しても、1本だけ出る")
+        off(); has(a, "もうすぐ"); a.wait_for_timeout(300); hold(a); has(a, "予約:"); a.click("#rx"); P.p.wait(30); P.boot(); a.wait_for_timeout(9000); ok(sold() == 2, "取り消した予約は出ない")
+        off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); P.p.wait(30); P.boot(); a.wait_for_function("()=>{const b=document.querySelector('#got button');if(b&&!document.querySelector('#got').hidden&&b.textContent==='やめる'){b.click();return true}}", polling=50); done(a); a.wait_for_timeout(4000); ok(sold() == 2, "数えている間に「やめる」で止まる")
+        off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); a.evaluate("()=>{const r=JSON.parse(localStorage.rsv);r.at-=11*60e3;localStorage.rsv=JSON.stringify(r)}"); P.p.wait(30); P.boot(); done(a); ok(sold() == 2 and a.evaluate("localStorage.rsv===undefined"), "10分たった予約は出ない")
+    if 2 in PART:       # 予約のあとしまつと、ふつうの購入
+        if 1 not in PART: put(4)
+        ctx = a.context; Z = sold()      # ここまでに出た本数
+        # 予約が消えたあと、自販機の様子が何も変わらなくても、ボタンはまた押せる
+        a.wait_for_timeout(9000); a.evaluate("()=>{localStorage.rsv=JSON.stringify({i:0,p:'x',price:0,uid:'x',at:Date.now()-11*60e3,rid:'old',sent:false})}"); a.reload(); a.wait_for_selector("#hold"); a.wait_for_function("()=>localStorage.rsv===undefined", timeout=20000); a.wait_for_timeout(1500)
+        ok(a.evaluate("!document.querySelector('#hold').disabled"), "予約が消えたら、ボタンがすぐ押せるようになる")
+        a2 = ctx.new_page(); a2.goto("http://127.0.0.1:%d/" % PORT); a2.wait_for_selector("#hold"); a.bring_to_front()
+        off(); has(a, "もうすぐ"); hold(a); has(a, "予約:"); P.p.wait(30); P.boot(); done(a); done(a2); a2.close(); ok(sold() == Z + 1 and stock() == 3, "同じ人が画面を2枚開いていても、出るのは1本だけ")
+        a.wait_for_function("document.querySelector('#got').hidden&&document.querySelector('#hold span').textContent.includes('長押しで')", timeout=40000); run._until(lambda: call("GET", "/api/state")["busy"] == ""); a.wait_for_timeout(5000); hold(a); has(a, "をどうぞ"); ok(sold() == Z + 2, "そのあとの普通の購入も動く")
+        ok(not a.errs if hasattr(a, "errs") else True, "画面のエラーなし"); ok(not c.errs, "もう1人の画面もエラーなし")
+    if 3 in PART:       # 管理のページ
+        if 2 not in PART and not call("POST", "/api/buy", {"lane": 0, "price": 0, "p": call("GET", "/api/state")["lanes"][0]["p"]["name"], "rid": "u3"}, A).get("ok"): raise SystemExit("NG 下ごしらえの販売")     # 履歴がある画面を見る
+        # 管理のページを全部開いて、エラーと旧い言葉がないかを見る
+        call("POST", "/api/admin/guest", {"guest_on": True}, A)
+        a.wait_for_function("document.querySelector('#got').hidden"); a.wait_for_timeout(800); words = ""
+        if PG == 0: a.click('nav button[data-v="me"]'); has(a, "もらったもの"); a.wait_for_timeout(1500); a.screenshot(path=SHOT / "me.png"); words = a.inner_text("#page")
+        a.click('nav button[data-v="admin"]'); a.wait_for_selector(".app"); a.screenshot(path=SHOT / "admin.png"); ids = a.evaluate("[...document.querySelectorAll('.app')].map(b=>b.dataset.a)")
+        for i in ids[PG::OF]:
+            a.click('.app[data-a="%s"]' % i); a.wait_for_timeout(1500); words += a.inner_text("#page"); a.screenshot(path=SHOT / ("a_%s.png" % i), full_page=True); a.click("#back"); a.wait_for_selector(".app")
+        if PG == 0: a.click('.app[data-a="users"]'); a.wait_for_selector("[data-id]"); a.click("[data-id]"); a.wait_for_timeout(500); words += a.inner_text("#dlg")
+        old = [w for w in ("ポイント", "残高", "買", "売上", "返金", "有料", "値段", "無料") if w in words.replace("買い物リスト", "")]; ok(not old and len(ids) >= 12, "管理のページが全部開き、お金の言葉が残っていない %s" % old); ok(not a.errs if hasattr(a, "errs") else True, "管理のページもエラーなし")
+        if PG == 0: a.click("#dlg [data-x]"); a.click("#back")
+    if 4 in PART:       # 並べ替え、季節、起動の演出
+        if 3 not in PART: a.click('nav button[data-v="admin"]'); a.wait_for_selector(".app"); ids = a.evaluate("[...document.querySelectorAll('.app')].map(b=>b.dataset.a)")
+        a.wait_for_selector("#ed"); a.wait_for_timeout(1500); a.click("#ed"); a.wait_for_timeout(600); a.evaluate("scrollTo(0,0)"); q = a.locator("#home .app"); f, t = q.nth(0).bounding_box(), q.nth(4).bounding_box()
+        a.mouse.move(f["x"] + 30, f["y"] + 30); a.mouse.down(); a.mouse.move(t["x"] + 40, t["y"] + 40, steps=8); a.mouse.up(); a.click("#ed"); a.reload(); a.wait_for_selector("#hold"); a.click('nav button[data-v="admin"]'); a.wait_for_selector("#home")
+        ok(a.evaluate("[...document.querySelectorAll('#home .app')].findIndex(b=>b.dataset.a==='%s')" % ids[0]) == 4, "ホームのアイコンを並べ替え、読み直しても残る")
+        for k in ("spring", "summer", "autumn", "halloween", "winter", "xmas", "newyear"):
+            call("POST", "/api/admin/settings", {"theme": k}, A)
+            if k in ("spring", "winter"): a.click('nav button[data-v="shop"]'); a.wait_for_timeout(15000); a.screenshot(path=SHOT / ("t_%s.png" % k))
+        n = b.new_context(viewport={"width": 390, "height": 844}).new_page(); n.errs = []; n.on("pageerror", lambda e: n.errs.append(str(e))); n.add_init_script("document.addEventListener('DOMContentLoaded',()=>new MutationObserver(()=>window.bootSeen=(window.bootSeen||0)+1).observe(document.querySelector('#boot'),{attributes:true,attributeFilter:['hidden']}))"); n.goto("http://127.0.0.1:%d/" % PORT)
+        n.wait_for_function("()=>window.bootSeen>=2&&document.querySelector('#boot').hidden", timeout=60000); ok(not n.errs and not a.errs, "起動の演出が出て、ひとりでに消える")
 P.kill(); print("\n画面: 全部OK（%d項目）" % run.n)
