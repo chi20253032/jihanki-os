@@ -63,6 +63,7 @@ try:
         s = call("talk"); print("  ", s); ok(s["said"][:2] == ["しずえ：こんばんは", "きょうは　なにを　しますか？"] and s["choice"] == ["はなす", "さようなら"] and s["pick"] == "はなす" and G("chose") is None, "会話を読んで進め、選ぶ所で止まる")
         s = call("choose", text="おかね"); ok(not s["ok"] and G("chose") is None, "無い選択肢は押さない"); s = call("choose", text="さようなら"); a.wait_for_timeout(700); ok(s["ok"] and G("chose") == "さようなら", "選んだものだけを押す")
         a.wait_for_timeout(400); a.evaluate("G.mode='map';G.x=69;G.y=40.5;G.box=[73,30,3,14]"); a.wait_for_timeout(500); t = time.time(); s = call("go", at=[78, 40.5]); t1 = time.time() - t; call("go", at=[69, 40.5]); t = time.time(); s2 = call("go", at=[78, 40.5]); t2 = time.time() - t; print("   壁を回る 1回目%.1f秒 2回目%.1f秒" % (t1, t2)); ok(s["ok"] and s2["ok"] and t2 <= t1 + .5, "知らない壁を回り、2回目は覚えた道で行く"); a.evaluate("G.box=[0,0,0,0]")
+        a.evaluate("G.x=50;G.y=40"); a.wait_for_timeout(300); s = call("check", box=[78, 58, 87, 65]); ok(s["count"].get("=", 0) >= 18 and len(s["rows"]) == 8 and "60×60" in call("check", box=[0, 0, 99, 99]), "地図の一部を、1マスずつ確かめられる")
         s = call("rules"); ok("島クリエイター" in s["topics"] and "崖" in json.dumps(call("rules", topic="島クリエイター"), ensure_ascii=False), "決まりのメモを引ける")
         a.wait_for_timeout(500); a.evaluate("G.mode='black'"); a.wait_for_timeout(300); s = call("go", at=[60, 60]); ok(not s["ok"] and "地図" in s["why"], "地図が見えないときは、歩かずに止まる")
         ok(not er, "画面のエラーなし"); er and print(er); br.close()

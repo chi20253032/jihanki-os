@@ -7,7 +7,7 @@ import PAGE_HTML from './screen.html';
 import VISION from './vision.txt';
 import RULES from './rules.txt';
 
-const VER = '1.3.7';          // 変わったら、開いているページが自分で読み直す
+const VER = '1.3.8';          // 変わったら、開いているページが自分で読み直す
 const SCREEN = PAGE_HTML.replace('/*VISION*/', () => VISION).replace('__VER__', VER);
 
 const KEY = /^[0-9a-f]{48}$/, ROOM = /^[0-9a-f]{64}$/, EYE = /^[\w-]{24}$/;
@@ -56,6 +56,7 @@ const TOOLS = [
   tool('talk', '会話を進める。文を読んでBで送り、選ぶ所か、会話の終わりで止まって、読んだ文を全部返す。選ぶことはしない。', { max: { type: 'integer', minimum: 1, maximum: 20, description: '最大でいくつの文を進めるか。書かなければ12' } }),
   tool('choose', '会話の選択肢を1つ選ぶ。何を選ぶかを人が決めたときだけ使う。お金やマイルを使う、元に戻せないことは、額を人に見せて返事をもらってから。', { text: { type: 'string', maxLength: 40, description: '選ぶ文。一部だけでもよい' } }, ['text']),
   tool('island', '島全体の地図を文字で見る。1文字が2マス×2マス。', {}, [], true),
+  tool('check', '地図の一部を、1マス1文字で細かく見る。崖の工事の前と後に使うと、掘り残し（^ が残る）や、まちがえて作った崖が、マスの場所つきで分かる。^ は水際や砂浜との境目にも出るので、前と比べて見る。キャラのピンの下は、少し前の様子になる。', { box: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 127 }, minItems: 4, maxItems: 4, description: '[左, 上, 右, 下] のマス。pos と同じ目盛り。最大60×60' } }, ['box'], true),
   tool('places', '場所の名前を覚える、消す、一覧を見る。何も書かなければ一覧。at を書かなければ、今いる場所を覚える。', { save: { type: 'string', maxLength: 20 }, at: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }, forget: { type: 'string', maxLength: 20 } }),
   tool('rules', 'あつ森の決まりのメモ。知らない操作の前に見る。c が game は、この島で確かめたこと、web はネットの話、unsure はあいまい。', { topic: { type: 'string', maxLength: 30, description: '書かなければ題の一覧' } }, [], true),
   tool('halt', '動いているマクロをやめて、ボタンを全部はなす。'),
@@ -100,6 +101,7 @@ async function smart(m, room, eye, key) {
     if (r.text) r.text = dig(r.text); if (r.choice) r.choice = dig(r.choice); if (r.pos) r.near = await eye.near(r.pos); return say(r);
   }
   if (m.name === 'island') { const r = await ask('island'); if (r.e) return say(r.e, true); return say(r.rows.join('\n') + '\n' + JSON.stringify({ pos: r.pos, from: r.from, scale: r.scale, legend: r.legend, places: await eye.places() })); }
+  if (m.name === 'check') { const b = a.box; if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isInteger) || b[0] < 0 || b[1] < 0 || b[2] > 127 || b[3] > 103 || b[2] < b[0] || b[3] < b[1] || b[2] - b[0] > 59 || b[3] - b[1] > 59) return say('box は [左, 上, 右, 下] のマスで、60×60までにしてください', true); const r = await ask('part', { box: b }); return say(r.e || r, !!r.e); }
   if (m.name === 'places') {
     if (a.forget) return say(await eye.places('forget', a.forget));
     if (!a.save) return say(await eye.places());
@@ -175,7 +177,7 @@ async function smart(m, room, eye, key) {
   }
   return say({ ok: false, why: '選べませんでした' }, true);
 }
-const SMART = ['see', 'go', 'leave', 'talk', 'choose', 'island', 'places', 'rules'];
+const SMART = ['see', 'go', 'leave', 'talk', 'choose', 'island', 'places', 'rules', 'check'];
 
 async function rpc(m, room, eye, key) {
   const ok = result => ({ jsonrpc: '2.0', id: m.id, result }), bad = (code, message) => ({ jsonrpc: '2.0', id: m.id ?? null, error: { code, message } });

@@ -110,6 +110,7 @@ const Q={
  async wait(q){const t=Date.now(),max=Math.min(q.max||5,20)*1000;let n=0,o;for(;;){o=await look1();const ok=q.for==='shown'?o.sc.what!=='読み込み':q.for==='change'?false:q.for.split('|').includes(o.sc.what)||q.for.includes('文が止まる')&&(o.sc.what==='文の終わり'||o.sc.what==='選択肢'||o.map||o.sc.idle);n=ok?n+1:0;if(n>=(q.hold||2)||Date.now()-t>max)return{ok:n>=(q.hold||2),what:o.sc.what,ms:Date.now()-t,pos:o.p?[o.p.x,o.p.y]:null};await sleep(60)}},
  async mark(){const o=await look1();NAV.shot=o.s.slice();return{ok:true}},
  async diff(q){const o=await look1();return{diff:NAV.shot?VISION.diff(NAV.shot,o.s,q.box):null}},
+ async part(q){await look1();const V=VISION,[x0,y0,x1,y1]=q.box,L=[],n={};for(let y=y0;y<=y1;y++){const l=NAV.grid.slice(y*V.GW+x0,y*V.GW+x1+1);L.push(l);for(const c of l)n[c]=(n[c]||0)+1}return{pos:NAV.pos,rows:L,count:n,high:L.flatMap((l,j)=>[...l].map((c,i)=>c==='^'?[x0+i,y0+j]:0).filter(Boolean)).slice(0,60)}},
  async island(){const o=await look1(),V=VISION,L=[];for(let y=10;y<96;y+=2){let l='';for(let x=22;x<122;x+=2){const c={};let t='?',n=0;for(const i of[y*V.GW+x,y*V.GW+x+1,(y+1)*V.GW+x,(y+1)*V.GW+x+1]){const k=NAV.grid[i]||'?';c[k]=(c[k]||0)+1;if(c[k]>n){n=c[k];t=k}}l+=t}L.push(l)}return{pos:NAV.pos,from:[22,10],scale:2,rows:L,legend:'.草 :道 s砂浜 =橋 #広場 ^高い段や段差 |階段 ~水 *岩 h家 o建物の印'}}};
 async function answer(m,g){let r;try{if(!Object.hasOwn(Q,m.q))throw new Error('その質問はありません');r=await Q[m.q](m.a||{})}catch(e){r={e:e.message||String(e)}}if(g.readyState===1)g.send(JSON.stringify({t:'ans',n:m.n,r}))}
 
