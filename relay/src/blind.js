@@ -3,7 +3,7 @@ import V from './vision.js';
 
 const W = V.GW, hyp = Math.hypot;
 export const NEED = 3;                       // 見ながら続けて成功した回数。これより少ないものは、見えないときに使わない
-export const MODEL = { w: { v: 3.7, c: 0.35 }, r: { v: 5.2, c: 0.6 } };       // 歩いた距離 = 速さ×時間 + 止まるまでにすべる分
+export const MODEL = { w: { v: 3.65, c: -1 }, r: { v: 5.2, c: -1 } };       // 歩いた距離 = 速さ×時間 + ずれ。本物は動き出しが遅く、ずれは約-1マス
 
 // 道を決める。前に歩けた所を優先し、角ごとに止まる
 export function plan(atlas, from, to) {
@@ -32,7 +32,7 @@ export function fit(P) {
   const n = P.length; if (n < 3) return null;
   const a = P.reduce((s, p) => s + p[0], 0) / n, b = P.reduce((s, p) => s + p[1], 0) / n, k = P.reduce((s, p) => s + (p[0] - a) ** 2, 0);
   const v = P.reduce((s, p) => s + (p[0] - a) * (p[1] - b), 0) / k, c = b - v * a, off = Math.max(...P.map(p => Math.abs(v * p[0] + c - p[1])));
-  return v > 1.5 && v < 9 && c > -1 && c < 2 ? { v: +v.toFixed(3), c: +c.toFixed(3), off: +off.toFixed(2), n } : null;
+  return v > 1.5 && v < 9 && c > -3 && c < 2 ? { v: +v.toFixed(3), c: +c.toFixed(3), off: +off.toFixed(2), n } : null;
 }
 
 /* ---- 振動の波。10バイトずつ [時刻2, 右4, 左4] を、15ミリ秒ごとの形にそろえて比べる */
