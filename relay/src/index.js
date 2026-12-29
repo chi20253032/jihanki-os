@@ -10,7 +10,7 @@ import VMAP from './vision.js';
 import * as BL from './blind.js';
 import * as WK from './work.js';
 
-const VER = '1.6.0';          // 変わったら、開いているページが自分で読み直す
+const VER = '1.6.1';          // 変わったら、開いているページが自分で読み直す
 const SCREEN = PAGE_HTML.replace('/*VISION*/', () => VISION).replace('__VER__', VER);
 
 const KEY = /^[0-9a-f]{48}$/, ROOM = /^[0-9a-f]{64}$/, EYE = /^[\w-]{24}$/;

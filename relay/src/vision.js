@@ -90,8 +90,8 @@ function legs(grid,cost,path,pos,trod){const P=[pos,...path.slice(1).filter((_,i
  const run=(a,b)=>{const l=Math.hypot(b[0]-a[0],b[1]-a[1]),k=Math.ceil(l*2);for(let i=0;i<=k;i++){const c=Math.floor(a[1]+(b[1]-a[1])*i/k)*GW+Math.floor(a[0]+(b[0]-a[0])*i/k);if(!':=#s'.includes(grid[c])&&!(trod&&grid[c]!=='o'&&(trod[c]||trod[c-1]||trod[c+1]||trod[c-GW]||trod[c+GW])))return false}return true};      // 走るのは、花の無い道、橋、広場、砂浜と、前に通った所だけ
  return{pts,run:pts.slice(1).map((b,i)=>run(pts[i],b))}}
 
-/* 1マス幅の橋や道。両わきが通れないマスが3つ以上続く所の、入口と出口を返す */
-function narrow(cost,path,pos){const w=(x,y)=>x<0||y<0||x>=GW||y>=GH||cost[y*GW+x]>=99,at=i=>[Math.floor(path[i][0]),Math.floor(path[i][1])];
+/* 1マス幅の橋や道。両わきが水や崖で（当たった印は数えない）、通れないマスが3つ以上続く所の、入口と出口を返す */
+function narrow(grid,cost,path,pos){const w=(x,y)=>x<0||y<0||x>=GW||y>=GH||cost[y*GW+x]>=99&&'~^*'.includes(grid[y*GW+x]),at=i=>[Math.floor(path[i][0]),Math.floor(path[i][1])];
  const ax=i=>{const[x,y]=at(i),v=w(x-1,y)&&w(x+1,y),h=w(x,y-1)&&w(x,y+1);return v===h?0:v?1:2};
  for(let i=0;i<path.length;i++){const a=ax(i);if(!a)continue;let j=i;while(j+1<path.length&&ax(j+1)===a&&(a===1?at(j+1)[0]===at(i)[0]:at(j+1)[1]===at(i)[1]))j++;if(j-i<2){i=j;continue}
   const s=a===1?[0,Math.sign(path[j][1]-path[i][1])]:[Math.sign(path[j][0]-path[i][0]),0],c=path[i],e=path[j];if(Math.abs((pos[0]-e[0])*s[0]+(pos[1]-e[1])*s[1])<.6&&Math.hypot(pos[0]-e[0],pos[1]-e[1])<.7){i=j;continue}

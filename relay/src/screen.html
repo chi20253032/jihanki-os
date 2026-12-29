@@ -126,7 +126,7 @@ const Q={
   if(q.lead&&d>3){const L=[p[0]+q.lead[0],p[1]+q.lead[1]];if(R0.cost[Math.floor(L[1])*W+Math.floor(L[0])]<5)p=L}
   bad[Math.floor(p[1])*W+Math.floor(p[0])]=0;let R=VISION.route(N.grid,bad,p,N.to,N.trod,sg);if(!R.ok&&R.left>2.5&&bad.some(x=>x)&&!N.wiped){N.wiped=1;N.objs={};N.marks=[];bad.fill(0);R=VISION.route(N.grid,bad,p,N.to,N.trod,sg)}      // 当たった印に囲まれただけかもしれないので、消して1回だけ選び直す
   if(!R.ok&&R.left>2.5)return{fail:'そこまで歩いて行ける道が見つかりません',pos:p,d};
-  if(R.ok)R.path[R.path.length-1]=N.to;const gate=q.thin?VISION.narrow(R.cost,R.path,p):null;const G=VISION.legs(N.grid,R.cost,R.path,p,q.calm?null:walked(q.flowers)),pts=G.pts;N.prog={pts,at:t,dir:pts[1]?[(pts[1][0]-pts[0][0])/(Math.hypot(pts[1][0]-pts[0][0],pts[1][1]-pts[0][1])||1),(pts[1][1]-pts[0][1])/(Math.hypot(pts[1][0]-pts[0][0],pts[1][1]-pts[0][1])||1)]:[0,0]};
+  if(R.ok)R.path[R.path.length-1]=N.to;const gate=q.thin?VISION.narrow(N.grid,R.cost,R.path,p):null;const G=VISION.legs(N.grid,R.cost,R.path,p,q.calm?null:walked(q.flowers)),pts=G.pts;N.prog={pts,at:t,dir:pts[1]?[(pts[1][0]-pts[0][0])/(Math.hypot(pts[1][0]-pts[0][0],pts[1][1]-pts[0][1])||1),(pts[1][1]-pts[0][1])/(Math.hypot(pts[1][0]-pts[0][0],pts[1][1]-pts[0][1])||1)]:[0,0]};
   S.set('grid',N.grid);S.set('trod',JSON.stringify(Object.keys(N.trod).map(Number).slice(-6000)));
   return{pos:[o.p.x,o.p.y],d,v:N.v,gate,legs:pts.slice(1).map((b,i)=>{const x=b[0]-pts[i][0],y=b[1]-pts[i][1],l=Math.hypot(x,y)||.01;return[+(x/l).toFixed(3),+(-y/l).toFixed(3),+l.toFixed(2),G.run[i]&&!o.sc.craft&&l>5?1:0]})}},
  /* 決めた道の上にいるか */

@@ -48,18 +48,18 @@ export async function safe(name, a, room, eye, key) {
 /* ---- 歩く。{ ok, pos, … } か { ok:false, why } を返す */
 export async function walk(C, to, o = {}) {
   const { ask, play, stop, wait, end } = C, near = o.near || 0.4, t00 = Date.now(), log = o.log || [];
-  let late = 0.4, sends = 0, lost = 0, err = 0, pulse = 0, gain = 1, slow = 0, r = null, stuck = false, lead = null, first = true;
+  let late = 0.4, sends = 0, lost = 0, err = 0, pulse = 0, gain = 1, slow = 0, r = null, stuck = false, lead = null, first = true, gates = 0;
   const bail = async (why, q) => { await stop(); return { ok: false, why, more: why.startsWith('まだ途中') || undefined, pos: q?.pos, left: q?.d === undefined ? undefined : Math.round(q.d), way: log.slice(-8) }; };
   // 地図が消えたとき。植えたり着替えたりの動きが終わって、また歩けるまで待つ
   const back = async q => { await stop(); const w = await wait('歩ける|文の途中|文の終わり|選択肢', Math.max(1, Math.min(18, (end - Date.now()) / 1000)), 3); lost = 0; return w.ok && w.what === '歩ける' ? null : bail(w.ok ? `${w.what}の画面が出ています` : '地図が見えなくなりました', { ...q, pos: null }); };
   walk: for (;;) {
     if (Date.now() > end) return bail('まだ途中です。もう一度呼ぶと続きを歩きます', r);
-    r = await ask('plan', { to, start: first, stuck, lead, calm: o.calm, thin: !o.inside, flowers: o.flowers }); first = stuck = false; lead = null;
+    r = await ask('plan', { to, start: first, stuck, lead, calm: o.calm, thin: !o.inside && gates < 4, flowers: o.flowers }); first = stuck = false; lead = null;
     if (r.e) { if (++lost > 6) return bail(r.e, r); await sleep(0.3); first = sends === 0; continue; }
     if (r.lost) { if (++lost > 3) { const b = await back(r); if (b) return b; } await sleep(0.3); first = sends === 0; continue; }
     if (r.fail) return bail(r.fail, r);
     lost = 0; if (r.d < near) break;
-    if (r.gate) { const g = await cross(C, r.gate, log); if (!g.ok) return bail(g.why, g); first = true; continue; }         // 1マス幅の橋や道
+    if (r.gate) { gates++; const g = await cross(C, r.gate, log); if (!g.ok) return bail(g.why, g); first = true; continue; }         // 1マス幅の橋や道
     if (r.d < 2.3) {                                      // 着く直前だけ、少しずつ合わせる
       if (++pulse > 14) { if (r.d < (o.near ? 0.45 : 1.1)) break; return bail('あと少しの所で進めません', r); }
       const a0 = r.pos, vx = to[0] - a0[0], vy = to[1] - a0[1], side = pulse > 4 && slow > 1 && r.legs[0], [x, y] = side ? r.legs[0] : [vx / r.d, -vy / r.d];       // ふつうは、まっすぐ寄せる。動けないときだけ、よける道で
