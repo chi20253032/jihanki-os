@@ -90,6 +90,7 @@ class Main:
         self.cut = False        # 「切る」を押した。もう一度つなぐまでは、自分からはつながない
         self.lost = 0
         self.t_call = 0
+        self.was_on = False     # 緊急停止したとき、つながっていた
         self.socks = 0
         self.owner = None       # いま画面から押している通信
         self.want = None        # 切れたとき、もう一度やり直すマクロ（「やり直す」をオンにしたときだけ）
@@ -207,6 +208,8 @@ class Main:
     def emergency(self, who="app"):
         if jpad:
             self.where()
+            if not self.s["stop"]:
+                self.was_on = jpad.state()[2] == 3 or self.keep_on
             jpad.stop()
         self.now = self.want = None
         self.queue = []
@@ -375,6 +378,10 @@ class Main:
             self.s["stop"] = False
             self.save()
             self.log("app", "緊急停止を解除")
+            if self.was_on and not self.cut and not self.wired and self.paired():     # 止まっている間に切れていても、またつなぐ。マクロは続けない
+                self.keep_on = True             # あとは見張り（run）が呼ぶ
+                self.lost = self.t_call = 0
+            self.was_on = False
         elif k == "halt":
             self.halt()
         elif k == "text":
@@ -527,7 +534,7 @@ class Main:
                     self.log("app", "Switchとつながり直しました")
                 self.lost = 0
                 self.keep_on = True
-            elif self.keep_on and not self.wired:
+            elif self.keep_on and not self.wired and not self.s["stop"]:      # 緊急停止の間は呼ばない。つなぎたいことは覚えておく
                 self.lost += 1
                 if self.lost > TRY:
                     self.keep_on = False

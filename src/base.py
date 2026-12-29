@@ -63,8 +63,8 @@ class Base:
     def trial(self):
         return self.ok and self.s["state"] == "trial" and self.number == self.s["want"]
 
-    def start(self):
-        """画面を出せるようになったら呼ぶ"""
+    def start(self, why="", os_back=False):
+        """画面を出せるようになったら呼ぶ。whyは前回止まった理由、os_backはOSのほうが前の版に戻ったとき"""
         s = self.s
         if not self.ok:
             return
@@ -79,14 +79,18 @@ class Base:
                 self.back("新しい土台が続けて止まったので、前の土台に戻します")
         elif self.number == s["want"]:          # 戻す途中で電源が切れた
             self.back(s["note"])
+        elif s["state"] == "trial" and not s["tries"] and "試すため" not in why:
+            s.update({"state": "", "tries": 0, "note": "土台を入れ替える前に電源が切れました。もう一度更新できます"})    # 試していないので、だめな土台とはみなさない
+            self.save()
+            self.log("warn", s["note"])
         else:
-            self.failed(s["note"] or "新しい土台が起動しなかったので、前の土台に自動で戻りました")
+            self.failed(s["note"] or "新しい土台が起動しなかったので、前の土台に自動で戻りました", os_back)
 
-    def failed(self, note):
+    def failed(self, note, os_back=False):
         """前の土台に戻ってきた。だめだったほうを二度と起動しないように消す"""
         rp2.Flash(start=self.other()[0], len=BLOCK).writeblocks(0, b"\xff" * BLOCK)
         self.s.update({"state": "", "tries": 0, "note": note})
-        if self.s["want"] not in self.s["bad"]:
+        if self.s["want"] not in self.s["bad"] and not (os_back and self.s.get("os")):         # OSのせいで戻ったなら、土台はもう一度試してよい
             self.s["bad"] = (self.s["bad"] + [self.s["want"]])[-8:]
         self.save()
         self.log("warn", note)
@@ -167,12 +171,13 @@ class Base:
             flash.writeblocks(0, b"\xff" * BLOCK)
             raise updater.UpdateError("土台のファイルが壊れています")
 
-    async def launch(self, b):
-        self.s.update({"state": "trial", "want": b["n"], "from": self.number, "tries": 0, "note": ""})
+    async def launch(self, b, more=""):
+        """moreは、いっしょに入れたOSの版"""
+        self.s.update({"state": "trial", "want": b["n"], "from": self.number, "tries": 0, "note": "", "os": bool(more)})
         self.save()
-        self.log("info", "土台%dを試します。再起動します" % b["n"])
+        self.log("info", "土台%d%sを試します。再起動します" % (b["n"], more))
         await asyncio.sleep(3)
         with open("data/why", "w") as f:
-            f.write("土台%dを試すため再起動しました" % b["n"])
+            f.write("土台%d%sを試すため再起動しました" % (b["n"], more))
         r = basectl.boot(self.other()[0])
         self.failed("新しい土台を起動できませんでした（%d）" % r)       # 成功すればここには来ない

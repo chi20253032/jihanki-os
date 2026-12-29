@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """土台の更新を、チップの起動の動きをまねて試す（お試し起動、採用、16秒の時間切れ、戻る）"""
-import hashlib, hmac, http.server, json, pathlib, re, shutil, sys, tempfile, threading, time
+import hashlib, hmac, http.server, json, os, pathlib, re, shutil, sys, tempfile, threading, time
 import run
 from run import call, ok, release, KEY
 run.PORT = PORT = 8330
@@ -40,7 +40,7 @@ class Chip(run.Pico):
 
     def power(self, trial=None):
         c = json.loads((self.d / "chip.json").read_text())
-        if c["bought"]: c["unbought"] = [x for x in c["unbought"] if x != c["part"]]
+        if c["bought"]: c["unbought"] = [x for x in c["unbought"] if x != c["part"]]; c["good"] = c.get("good", []) + [[c["part"], c["n"]]]
         if trial is None:
             ok_ = [(self.img(p)[0], p) for p in (0, 1) if self.img(p) and (self.img(p)[1] != "B") and p not in c["unbought"]]
             part, kind, tb = max(ok_)[1], 0, 0
@@ -59,10 +59,10 @@ class Chip(run.Pico):
                 except OSError: pass
                 time.sleep(.1); continue
             c = json.loads((self.d / "chip.json").read_text())
-            if c["bought"]: c["unbought"] = [x for x in c["unbought"] if x != c["part"]]
+            if c["bought"]: c["unbought"] = [x for x in c["unbought"] if x != c["part"]]; c["good"] = c.get("good", []) + [[c["part"], c["n"]]]
             t2 = c["try"]
             if t2 is not None:
-                p = AT.index(t2); i = self.img(p); c["fresh"] = p if i and i[0] > 1 and i[0] != c["n"] and p not in c.get("old", []) else None
+                p = AT.index(t2); i = self.img(p); c["fresh"] = p if i and i[0] > 1 and i[0] != c["n"] and p not in c.get("old", []) and [p, i[0]] not in c.get("good", []) else None      # 一度採用した土台は、もうお試しではない
                 if c["fresh"] is not None: c["unbought"] = sorted(set(c["unbought"]) | {p})
                 (self.d / "chip.json").write_text(json.dumps(c))
                 if not i or i[1] == "B": self.log.write(b"TIMEOUT 16s\n"); self.log.flush(); self.power()
@@ -127,9 +127,9 @@ def main():
         ok(call("GET", "/api/state")["lanes"][0]["stock"] == 7 and json.loads((d / "data/base.json").read_text())["state"] == "", "在庫もそのまま")
         c.kill(); c.power(); c.settle(); ok(adm()["base"]["n"] == 2, "電源を入れ直しても土台2")
         manifest(5, entry(2), entry(900, "B")); go(True); a = adm(); ok(a["base"]["n"] == 2 and "自動で戻りました" in a["base"]["note"] and "TIMEOUT" in c.text() and c.img(0) is None, "起動しない土台から自動で戻り、だめなほうを消す")
-        manifest(6, entry(3)); go(); t = time.time()
+        n0 = c.text().count("TRY"); z0 = len(c.text()); manifest(6, entry(3)); go(); t = time.time()
         while time.time() - t < 40 and not (c.p.poll() is None and _q(lambda: adm()["base"]["n"] == 3)): c.settle(); time.sleep(.3)
-        a = adm(); ok(a["version"]["build"] == 6 and a["base"]["n"] == 3 and a["base"]["part"] == "A", "1回の操作でOSと土台の両方が上がる"); time.sleep(3)
+        a = adm(); ok(a["version"]["build"] == 6 and a["base"]["n"] == 3 and a["base"]["part"] == "A", "1回の操作でOSと土台の両方が上がる"); ok(c.text().count("TRY") - n0 == 1 and "RESET" not in c.text()[z0:] and adm()["update"]["state"] == "", "再起動は1回だけ"); time.sleep(3)
         manifest(6, entry(4)); r = call("POST", "/api/admin/update_apply", {}, A); t = time.time()
         while c.p.poll() is None and time.time() - t < 40: time.sleep(.05)
         (d / "NOWIFI").touch(); c.settle(); t = time.time()
@@ -137,10 +137,46 @@ def main():
         (d / "NOWIFI").unlink(); a = adm(); ok(a["base"]["n"] == 3 and "Wi-Fi" in a["base"]["note"], "新しい土台でWi-Fiにつながらなければ、前の土台へ戻る")
         ok(call("POST", "/api/admin/update_check", {}, A)["found"] is None, "失敗した土台は、もう勧めない")
         (d / "NOBUY").touch(); manifest(6, entry(5)); go(); time.sleep(1); a = adm()
-        ok(a["base"]["n"] == 3 and "採用できなかった" in a["base"]["note"], "土台を採用できなければ、更新できたとは言わずに前の土台へ戻る")
+        ok(a["base"]["n"] == 3 and "採用できなかった" in a["base"]["note"], "土台を採用できなければ、更新できたとは言わずに前の土台へ戻る"); (d / "NOBUY").unlink()
+        both(c, d, H, manifest, entry, adm, go, A)
     finally:
         if c.p.poll() is None: c.kill()
     print("\n土台: 全部OK（%d項目）" % run.n)
+
+
+def both(c, d, H, manifest, entry, adm, go, A):
+    """OSと土台を1つにまとめた更新で、どこで失敗しても起動できること"""
+    import random
+    def calm(want, limit=90):
+        t = time.time(); good = 0
+        while time.time() - t < limit:
+            if c.p.poll() is not None: c.settle(); good = 0
+            a = _q(adm); good = good + 1 if a and a.get("version") and not a["base"]["trial"] and want(a) and json.loads((d / "data/boot.json").read_text())["trial"] is None else 0
+            if good > 3: return a
+            time.sleep(.25)
+        return _q(adm)
+    on = lambda b, n: lambda a: a["version"]["build"] == b and a["base"]["n"] == n
+    manifest(7, entry(6)); H.fail = 9; r = call("POST", "/api/admin/update_apply", {}, A); t = time.time()
+    while time.time() - t < 60 and "あとで入れます" not in c.text(): time.sleep(.2)
+    H.fail = 0; a = calm(on(7, 6)); ok(on(7, 6)(a), "土台の受け取りに失敗しても、OSを先に入れ、続けて土台も入れる")
+    manifest(8, entry(20, "B")); call("POST", "/api/admin/update_apply", {}, A); t = time.time()
+    while c.p.poll() is None and time.time() - t < 60: time.sleep(.05)
+    a = calm(on(8, 6)); ok(on(8, 6)(a) and 20 in json.loads((d / "data/base.json").read_text())["bad"], "土台だけ起動できなければ、土台は前に戻り、OSは新しくなる")
+    app = run.ROOT / "src/app.py"; src = app.read_text(encoding="utf-8")
+    try: app.write_text(src.replace("def run(boot, slot):", "def run(boot, slot):\n    raise ValueError('わざと')"), encoding="utf-8"); manifest(9, entry(21))
+    finally: app.write_text(src, encoding="utf-8")
+    call("POST", "/api/admin/update_apply", {}, A); t = time.time()
+    while c.p.poll() is None and time.time() - t < 60: time.sleep(.05)
+    a = calm(lambda a: a["version"]["build"] == 8, 150); ok(a["version"]["build"] == 8 and call("GET", "/api/state")["lanes"][0]["stock"] == 7 and 21 not in json.loads((d / "data/base.json").read_text())["bad"], "新しいOSが起動できなければ、前の版に戻る。在庫も残り、土台のせいにはしない")
+    n = a["base"]["n"]; random.seed(4); cuts = []
+    for i in range(int(os.environ.get("CUTS", 14))):                     # 更新の始めから終わりまで、いろいろな所で電源を切る
+        b = 10 + i; k = 30 + i; manifest(b, entry(k)); was = _q(adm)["version"]["build"]; call("POST", "/api/admin/update_apply", {}, A); time.sleep(random.random() * (9 if i % 2 else 1.2)); st = _q(lambda: adm()["update"]["state"]) or "再起動"
+        if c.p.poll() is None: c.kill()
+        c.power(); c.settle(); a = calm(lambda a: a["version"]["build"] in (was, b)); cuts.append((st, a["version"]["build"] == b, a["base"]["n"]))
+        if not a or a["version"]["build"] not in (was, b) or call("GET", "/api/state")["lanes"][0]["stock"] != 7: ok(False, "%d回目に電源を切ったあと起動しない %s" % (i, cuts))
+        A = call("POST", "/api/login", {"name": "おや", "pw": "secret1"})["_sid"] if adm().get("_s") != 200 else A
+    print("   切ったときの様子と、そのあとの版:", cuts); ok(True, "更新のどこで電源が切れても起動でき、在庫も残る")
+    manifest(60, entry(90)); go(); a = calm(on(60, 90)); ok(on(60, 90)(a), "切れたあとでも、もう一度更新すれば両方入る")
 
 
 def _q(f):

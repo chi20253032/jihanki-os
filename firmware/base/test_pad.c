@@ -144,6 +144,13 @@ int main(void) {
     uint32_t s0 = pad.sent; turn(1500); ok(pad.sent - s0 > 60 && pad.sent - s0 < 110, "1秒に50〜70回送る"); 
     { uint8_t v[12] = { 0xa2, 0x10, 0, 0, 0x79, 0x40, 0x40, 0, 1, 0x40, 0x40 }; uint32_t f = pad.feels; acl(int_r, v, 11); turn(20); ok(pad.feels == f + 1, "振動の知らせを受け取る"); }
     pad_allow(&pad, true, T); pad_play(&pad, prog, 27, 100, T); turn(50); { uint8_t e[] = { HCI_EVENT_DISCONNECTION_COMPLETE, 4, 0, 0x0b, 0, 8 }; put(HCI_EVENT_PACKET, e, 6); } turn(100); ok(bt.link == LINK_WAIT && !pad.run && pad.mode == PAD_IDLE && pad.why == WHY_LINK, "切れたらマクロを止め、待機に戻る。勝手に再開しない");
-    ah = at; key_sent = false; ok(hid_device_connect(bt.peer, &bt.cid) == 0, "前のSwitchへ、自分からつなぎに行ける"); turn(100); { uint8_t e[8] = { HCI_EVENT_LINK_KEY_REQUEST, 6 }; memcpy(e + 2, SWr, 6); put(HCI_EVENT_PACKET, e, 8); } turn(100); ok(key_sent, "覚えた鍵で、ペアリングなしでつなぐ");
+    ah = at; key_sent = false; ok(bt_call() && bt.link == LINK_TRY, "前のSwitchへ、自分からつなぎに行ける"); turn(100); { uint8_t e[8] = { HCI_EVENT_LINK_KEY_REQUEST, 6 }; memcpy(e + 2, SWr, 6); put(HCI_EVENT_PACKET, e, 8); } turn(100); ok(key_sent, "覚えた鍵で、ペアリングなしでつなぐ");
+    turn(5000); ok(bt.link == LINK_TRY && bt_line(), "返事を待つ"); turn(8000); ok(bt.link == LINK_WAIT && !bt_line() && !bt.cid, "12秒返事が無ければ、線ごと切って待機に戻る。呼んだまま固まらない");
+    ok(bt_call(), "もう一度呼べる"); turn(100); { uint8_t e[8] = { HCI_EVENT_LINK_KEY_REQUEST, 6 }; memcpy(e + 2, SWr, 6); put(HCI_EVENT_PACKET, e, 8); } turn(100); ok(bt_line() != NULL, "線がつながる");
+    bt.link = LINK_WAIT; bt.cid = 0; ok(bt_call() && bt.want, "前の線が残っていたら、切ってから呼ぶ"); turn(300); ok(!bt.want && bt.link == LINK_TRY && bt.cid && bt_line(), "切れたあと、自分で呼び直している");
+    { uint8_t e[8] = { HCI_EVENT_LINK_KEY_REQUEST, 6 }; memcpy(e + 2, SWr, 6); put(HCI_EVENT_PACKET, e, 8); uint8_t c[] = { HCI_EVENT_ENCRYPTION_CHANGE, 4, 0, 0x0b, 0, 1 }; put(HCI_EVENT_PACKET, c, 6); } turn(100);
+    ctl_r = open_ch(0x11, 0x70); int_r = open_ch(0x13, 0x71); turn(300); ok(bt.link == LINK_ON && report(), "切れたあとでも、またつながって入力が届く");
+    pad_estop(&pad); turn(3000); ok(bt.link == LINK_ON && report(), "緊急停止しても、つながりは続く"); pad_clear(&pad); pad.mode = PAD_IDLE; ok(pad_allow(&pad, true, T), "解除すれば、また操作できる");
+    bt.ask = true; bt.ask_at = T; turn(5); bt.ask = true; bt.ask_at = T - 5000; turn(100); ok(bt.link == LINK_WAIT && pad.mode == PAD_IDLE, "送れなくなったら、つながったふりをやめる"); turn(300); ok(!bt_line(), "線も切れている");
     printf("\n無線とコントローラーの芯: 全部OK（%d項目）\n", N);
 }

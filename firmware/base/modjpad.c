@@ -86,11 +86,12 @@ static mp_obj_t jp_link(mp_obj_t how) {         // 0=切る 1=新しくつなぐ
     int h = mp_obj_get_int(how); bool ok = bt_open && bt.ready;
     if (!ok) return mp_const_false;
     LOCK;
-    if (h == 0) { pad_halt(&pad, WHY_LINK); if (bt.cid) hid_device_disconnect(bt.cid); bt.link = LINK_OFF; bt.wait_until = 0; gap_discoverable_control(0); gap_connectable_control(0); }
+    if (h == 0) { pad_halt(&pad, WHY_LINK); if (bt.cid) hid_device_disconnect(bt.cid); bt.want = false; if (bt.link == LINK_TRY) bt_drop(); bt.link = LINK_OFF; bt.wait_until = 0; gap_discoverable_control(0); gap_connectable_control(0); }
     else if (bt.link != LINK_ON) {
         gap_connectable_control(1);
-        if (h == 1) { bt.has_key = false; bt.link = LINK_WAIT; gap_discoverable_control(1); bt.wait_until = pad_ms() + 60000; }
-        else if (bt.has_key) { bt.link = LINK_TRY; ok = hid_device_connect(bt.peer, &bt.cid) == 0; if (!ok) bt.link = LINK_WAIT; }
+        if (h == 1) { bt.want = false; if (bt.link == LINK_TRY) bt_drop(); bt.has_key = false; bt.link = LINK_WAIT; gap_discoverable_control(1); bt.wait_until = pad_ms() + 60000; }
+        else if (bt.link == LINK_TRY) ok = true;           // もう呼んでいる
+        else if (bt.has_key) ok = bt_call();
         else ok = false;
     }
     FREE;

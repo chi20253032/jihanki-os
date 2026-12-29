@@ -5,6 +5,7 @@ gc.threshold(24_000)
 import asyncio
 import json
 import os
+import sys
 import time
 import machine
 import network
@@ -1278,46 +1279,16 @@ class App:
             await asyncio.sleep_ms(50)
 
     async def do_update(self, base, test=False):
-        """OSは、商品を出しながら裏で受け取る。止まるのは最後の再起動だけ。土台は書く間ずっと止める"""
-        def progress(n):
-            self.upd["progress"] = n
+        """更新する部品は、使うときだけ読みこむ。ふだんのメモリを空けておくため"""
+        gc.collect()
         try:
-            m = await updater.latest(base)
-            newer = updater.check(m, self.cfg["update_key"], self.ver["build"])
-            if test or not newer:
-                async with self.lock:
-                    self.busy = "update"
-                    b = m.get("base_test") if test else self.base.newer(m)
-                    if not b or not self.base.ok:
-                        raise updater.UpdateError("もう最新です")
-                    if self.guest.up:
-                        self.guest.relay.stop()     # 書き込み中は中継を休む
-                    await self.base.install(base, b, self.cfg["update_key"], progress)
-                    self.st.save()
-                    self.upd["state"] = "reboot"
-                    await self.leave("戻る機能の試験" if test else "土台の更新", 60 if test else 45)
-                    await self.base.launch(b)
-                    raise updater.UpdateError(self.base.s["note"])
-            await updater.install(base, m, self.boot.spare(), progress, self.slot, self.calm)
-            async with self.lock:
-                self.busy = "update"
-                self.boot.stage()
-                if self.base.newer(m):
-                    with open("data/base_next", "w") as f:
-                        f.write("1")
-                self.upd["state"] = "reboot"
-                self.k.log("info", "更新 %s を入れました。再起動します" % m["version"])
-                await self.leave("更新", 40)
-                reset("更新のため再起動しました")
-        except Exception as e:          # 何が起きても、理由を画面と記録に出す
-            if self.guest.up:
-                self.guest.relay.start()
-                self.guest_rebind()
-            self.upd["state"] = "失敗: " + (str(e) or "通信エラー")
-            self.k.log("warn", "更新に失敗: %r" % e)
-        finally:
+            await __import__("renew").go(self, base, test)
+        except Exception as e:          # 部品を読めなかったときも、理由を出して元に戻す
+            self.upd["state"] = "失敗: %r" % e
             self.busy = ""
             self.going = None
+        finally:
+            sys.modules.pop("renew", None)
 
     def older(self):
         """戻れる前の版。無ければ None"""
@@ -1648,7 +1619,7 @@ class App:
             self.k.spawn("中継の合図", self.t_relay)
         await self.hw.center(self.d["servos"])
         srv = await self.web.start(self.port)
-        self.base.start()
+        self.base.start(why, "前の版に戻しました" in f.get("note", ""))
         self.k.spawn("Wi-Fi", self.t_wifi)
         self.k.spawn("ランプ", self.t_led)
         self.guest.on_up = self.guest_rebind

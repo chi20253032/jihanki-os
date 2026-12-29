@@ -109,6 +109,7 @@ jobs:
       matrix:
         include:
           - tests: screen walk new4
+          - tests: work-a work-b work-c
           - tests: ui-1a
           - tests: ui-1b
           - tests: ui-2
@@ -126,7 +127,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/browser
       - uses: ./.github/actions/relay
-        if: matrix.tests == 'screen walk new4'
+        if: matrix.tests == 'screen walk new4' || matrix.tests == 'work-a work-b work-c'
       - uses: ./.github/actions/mp
         if: matrix.tests == 'screen walk new4'
       - uses: ./.github/actions/apt

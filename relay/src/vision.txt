@@ -9,7 +9,7 @@ const px2=(x,y)=>[(x-CX)/CELL+32,(y-CY)/CELL+16];
 const near=(r,g,b,R,G,B,t)=>Math.abs(r-R)<t&&Math.abs(g-G)<t&&Math.abs(b-B)<t;
 
 /* ---- 地図が出ているか。白い枠で見る */
-function framed(m){let n=0,k=0;const at=(x,y)=>{const i=(y*MW+x)*4;k++;if(m[i]>236&&m[i+1]>236&&m[i+2]>200&&m[i+2]<250)n++};
+function framed(m){let n=0,k=0;const at=(x,y)=>{const i=(y*MW+x)*4;k++;if(m[i]>236&&m[i+1]>236&&m[i+2]>200&&m[i+2]<250&&m[i]-m[i+2]>8)n++};
  for(let y=6;y<MH-6;y+=6){at(4,y);at(395,y)}for(let x=6;x<MW-8;x+=6){at(x,4);at(x,299)}return n/k>.85}
 /* ---- ピン。いちばん大きいオレンジのかたまり */
 function pin(m){const on=new Uint8Array(MW*MH);for(let i=0,j=0;j<on.length;i+=4,j++){const g=m[i+1];if(m[i]>225&&g>60&&g<160&&m[i+2]<60)on[j]=1}
@@ -80,14 +80,29 @@ function ahead(cost,path,pos){const end=path[path.length-1]||pos,inside=cost[Mat
  return path[pick]||pos}
 
 /* 曲がる回数がいちばん少ない道にする。まっすぐ見通せる所どうしを結び、1回曲がるごとに3.5マス分の損とみなす */
-function legs(grid,cost,path,pos){const P=[pos,...path.slice(1).filter((_,i,a)=>i%2===0||i===a.length-1)],n=P.length,end=P[n-1],soft=i=>cost[i]<5;
+function legs(grid,cost,path,pos,trod){const P=[pos,...path.slice(1).filter((_,i,a)=>i%2===0||i===a.length-1)],n=P.length,end=P[n-1],soft=i=>cost[i]<5;
  const line=(a,b,w)=>{const l=Math.hypot(b[0]-a[0],b[1]-a[1]),k=Math.ceil(l*2.5)||1,nx=-(b[1]-a[1])/(l||1)*w,ny=(b[0]-a[0])/(l||1)*w;for(let i=0;i<=k;i++){const x=a[0]+(b[0]-a[0])*i/k,y=a[1]+(b[1]-a[1])*i/k,near0=Math.hypot(x-pos[0],y-pos[1])<1.6,nearE=Math.hypot(x-end[0],y-end[1])<4.5;
    for(const s of near0?[0]:[0,1,-1]){const c=cost[Math.floor(y+ny*s)*GW+Math.floor(x+nx*s)];if(!(c<5||(near0||nearE)&&c<99))return false}}return true};
  const D=Array(n).fill(1e9),V=Array(n).fill(-1);D[0]=0;
  for(let i=0;i<n-1;i++){if(D[i]>1e8)continue;for(let j=i+1;j<n;j++){const l=Math.hypot(P[j][0]-P[i][0],P[j][1]-P[i][1]);if(l<.3&&j<n-1)continue;const c=D[i]+l+3.5;if(c>=D[j])continue;const ok=line(P[i],P[j],.62)?0:line(P[i],P[j],.4)?1.5:j===i+1?3:-1;if(ok>=0&&c+ok<D[j]){D[j]=c+ok;V[j]=i}}}
  const pts=[];for(let i=n-1;i>=0;i=V[i])pts.push(P[i]);pts.reverse();
- const run=(a,b)=>{const l=Math.hypot(b[0]-a[0],b[1]-a[1]),k=Math.ceil(l*2);for(let i=0;i<=k;i++)if(!':=#s'.includes(grid[Math.floor(a[1]+(b[1]-a[1])*i/k)*GW+Math.floor(a[0]+(b[0]-a[0])*i/k)]))return false;return true};      // 走るのは、花の無い道、橋、広場、砂浜だけ
+ const run=(a,b)=>{const l=Math.hypot(b[0]-a[0],b[1]-a[1]),k=Math.ceil(l*2);for(let i=0;i<=k;i++){const c=Math.floor(a[1]+(b[1]-a[1])*i/k)*GW+Math.floor(a[0]+(b[0]-a[0])*i/k);if(!':=#s'.includes(grid[c])&&!(trod&&grid[c]!=='o'&&(trod[c]||trod[c-1]||trod[c+1]||trod[c-GW]||trod[c+GW])))return false}return true};      // 走るのは、花の無い道、橋、広場、砂浜と、前に通った所だけ
  return{pts,run:pts.slice(1).map((b,i)=>run(pts[i],b))}}
+
+/* 1マス幅の橋や道。両わきが通れないマスが3つ以上続く所の、入口と出口を返す */
+function narrow(cost,path,pos){const w=(x,y)=>x<0||y<0||x>=GW||y>=GH||cost[y*GW+x]>=99,at=i=>[Math.floor(path[i][0]),Math.floor(path[i][1])];
+ const ax=i=>{const[x,y]=at(i),v=w(x-1,y)&&w(x+1,y),h=w(x,y-1)&&w(x,y+1);return v===h?0:v?1:2};
+ for(let i=0;i<path.length;i++){const a=ax(i);if(!a)continue;let j=i;while(j+1<path.length&&ax(j+1)===a&&(a===1?at(j+1)[0]===at(i)[0]:at(j+1)[1]===at(i)[1]))j++;if(j-i<2){i=j;continue}
+  const s=a===1?[0,Math.sign(path[j][1]-path[i][1])]:[Math.sign(path[j][0]-path[i][0]),0],c=path[i],e=path[j];if(Math.abs((pos[0]-e[0])*s[0]+(pos[1]-e[1])*s[1])<.6&&Math.hypot(pos[0]-e[0],pos[1]-e[1])<.7){i=j;continue}
+  const near0=Math.hypot(...path.slice(0,i+1).reduce((n,p)=>[Math.min(n[0],Math.hypot(p[0]-pos[0],p[1]-pos[1])),0],[9,0]));
+  return{at:[c[0]-s[0]*1.2,c[1]-s[1]*1.2],to:[e[0]+s[0],e[1]+s[1]],dir:s,in:Math.abs(a===1?pos[0]-c[0]:pos[1]-c[1])<.5&&(pos[0]-c[0])*s[0]+(pos[1]-c[1])*s[1]>-.6&&near0<1}}
+ return null}
+/* ---- Switchの設定の画面。背景が一色 */
+const p4=(s,x,y)=>{const i=((y>>2)*480+(x>>2))*4;return[s[i],s[i+1],s[i+2]]};
+function flat(s){const L=[[40,20],[1880,540],[1880,20],[40,540],[960,1060]].map(p=>p4(s,...p)),v=L.map(c=>c[0]);return L.every(c=>Math.max(...c)-Math.min(...c)<9&&c[0]>22)&&Math.max(...v)-Math.min(...v)<9}
+const blue=c=>c[2]>200&&c[0]<70&&c[1]<150;
+function setup(s){return blue(p4(s,1460,480))&&blue(p4(s,1660,480))&&blue(p4(s,1460,560))&&blue(p4(s,1660,560))?'date':null}
+const toggle=s=>blue(p4(s,1508,248));
 
 /* ---- 画面の種類。s は 1920×1080 を4分の1にした480×270 */
 function scene(s){const at=(x,y)=>{const i=((y>>2)*480+(x>>2))*4;return[s[i],s[i+1],s[i+2]]};let lum=0,n=0,cream=0,teal=0,k=0,arrow=0,phone=0,pn=0,zl=0,zn=0;
@@ -102,4 +117,4 @@ function scene(s){const at=(x,y)=>{const i=((y>>2)*480+(x>>2))*4;return[s[i],s[i
  const wk=[[1724,120],[1857,130],[1790,187]].every(([x,y])=>near(...at(x,y),253,250,226,16));return{what,craft:wk,talk:talk||sys,arrow:arrow>=20,choice:box,idle:zl/zn>.5,lum:Math.round(lum)}}
 /* 2枚の画面が、どれだけちがうか（0〜100）。崖や穴が変わったかを見る */
 function diff(a,b,box){let s=0,n=0;const[x0,y0,x1,y1]=box||[0,0,480,270];for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=(y*480+x)*4;const d=Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2]));if(d>26)s++;n++}return+(s/n*100).toFixed(1)}
-return{MX,MY,MW,MH,GW,GH,framed,pin,kind,cells,signs,route,legs,ahead,scene,diff}})();
+return{MX,MY,MW,MH,GW,GH,framed,pin,kind,cells,signs,route,legs,narrow,ahead,scene,flat,setup,toggle,diff}})();

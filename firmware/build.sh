@@ -15,7 +15,7 @@ fi
 [ "$n" = src ] && exit 0
 python3 "$here/../tools/make_factory.py" $w/../jh_frozen
 tbyb=1; broken=0; [ "$n" = 1 ] && tbyb=0; [ "$n" = 900 ] && broken=1
-cd $w/ports/rp2
+cd $w/ports/rp2 && rm -rf build-base       # 前の番号が残らないように、毎回最初から作る
 o="BOARD=RPI_PICO2_W BUILD=build-base USER_C_MODULES=$here/base/micropython.cmake FROZEN_MANIFEST=$here/base/manifest.py"
 CMAKE_ARGS="-DJIHANKI_BASE=$n -DJIHANKI_TBYB=$tbyb -DJIHANKI_BROKEN=$broken" make $o -j2
 mkdir -p "$here/dist"

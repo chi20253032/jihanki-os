@@ -1,5 +1,5 @@
 {
- "base": 13,
+ "base": 19,
  "engine": 26,
  "firmware": 2,
  "https": 2,
@@ -7,13 +7,13 @@
  "mem-custom": 7,
  "move": 6,
  "new4": 34,
- "pad": 46,
+ "pad": 57,
  "pages": 1,
  "run-deep": 53,
  "run-main": 144,
  "run-update": 33,
  "screen": 25,
- "seven-custom": 96,
+ "seven-custom": 100,
  "six": 42,
  "six-custom": 42,
  "ui-1a": 3,
@@ -29,5 +29,8 @@
  "ui-3h": 2,
  "ui-3i": 2,
  "ui-4": 2,
- "walk": 36
+ "walk": 36,
+ "work-a": 16,
+ "work-b": 7,
+ "work-c": 7
 }

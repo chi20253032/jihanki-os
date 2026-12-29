@@ -14,10 +14,19 @@ static const uint8_t bt_desc[] = {      // 入力の並びの説明（公開さ�
     5,1,9,0x30,9,0x31,9,0x33,9,0x34,0x16,0,0,0x27,0xFF,0xFF,0,0,0x75,0x10,0x95,4,0x81,2,6,1,0xFF,
     0x85,1,9,1,0x75,8,0x95,0x30,0x91,2, 0x85,0x10,9,0x10,0x75,8,0x95,9,0x91,2, 0x85,0x11,9,0x11,0x75,8,0x95,0x30,0x91,2, 0x85,0x12,9,0x12,0x75,8,0x95,0x30,0x91,2, 0xC0 };
 static pad_t pad;
-static struct { bool up, ready, has_key, ask, due, reply; uint8_t link, peer[6], key[16], type, status; uint16_t cid; uint32_t next, wait_until; uint8_t q[50]; uint8_t qn; } bt;
+static struct { bool up, ready, has_key, ask, due, reply, want; uint32_t try_until, ask_at; uint8_t link, peer[6], key[16], type, status; uint16_t cid; uint32_t next, wait_until; uint8_t q[50]; uint8_t qn; } bt;
 static uint8_t sdp_hid[700], sdp_pnp[120];
 static btstack_packet_callback_registration_t bt_hci_cb;
 static uint32_t pad_ms(void);
+// 途中で止まったつながりを、電波のところから切る。片方の口だけ残ると、次につなげなくなるため
+static hci_connection_t *bt_line(void) { return hci_connection_for_bd_addr_and_type(bt.peer, BD_ADDR_TYPE_ACL); }
+static void bt_drop(void) { hci_connection_t *c = bt_line(); if (c && c->con_handle != HCI_CON_HANDLE_INVALID) gap_disconnect(c->con_handle); bt.cid = 0; bt.ask = bt.reply = false; }
+static bool bt_call(void) {                         // 前のSwitchを呼ぶ。前の線が残っていたら、切れるのを待ってから
+    bt.link = LINK_TRY; bt.try_until = pad_ms() + 12000; bt.want = bt_line() != NULL;
+    if (bt.want) { bt_drop(); return true; }
+    if (hid_device_connect(bt.peer, &bt.cid) == 0) return true;
+    bt.link = LINK_WAIT; bt.cid = 0; return false;
+}
 
 // --- 相手の鍵。1台分だけ覚え、Pythonが保存する
 static void k_open(void) {}
@@ -40,14 +49,15 @@ static void bt_event(uint8_t type, uint16_t ch, uint8_t *p, uint16_t n) {
     switch (hci_event_hid_meta_get_subevent_code(p)) {
         case HID_SUBEVENT_CONNECTION_OPENED:
             bt.status = hid_subevent_connection_opened_get_status(p);
-            if (bt.status) { bt.cid = 0; if (bt.link == LINK_TRY) bt.link = LINK_WAIT; return; }
+            if (bt.status) { if (bt.link == LINK_TRY && !bt.want) { bt_drop(); bt.link = LINK_WAIT; } return; }
             bt.cid = hid_subevent_connection_opened_get_hid_cid(p);
             { bd_addr_t a; hid_subevent_connection_opened_get_bd_addr(p, a); if (!bt.has_key) memcpy(bt.peer, a, 6); }
-            bt.link = LINK_ON; bt.due = bt.ask = bt.reply = false; bt.next = pad_ms();
+            bt.want = false; bt.link = LINK_ON; bt.due = bt.ask = bt.reply = false; bt.next = pad_ms();
             pad.imu = pad.vib_on = false; pad.player = 0;
             gap_discoverable_control(0);
             break;
         case HID_SUBEVENT_CONNECTION_CLOSED:        // 切れたら、必ず全部はなして待機
+            if (bt.want) break;                     // 自分で切った古い線
             bt.cid = 0; if (bt.link != LINK_OFF) bt.link = LINK_WAIT;
             if (pad.mode == PAD_ALLOW) pad_halt(&pad, WHY_LINK);
             break;
@@ -96,5 +106,10 @@ static void bt_setup(void) {                        // 電波を出す前に、�
 static void bt_tick(uint32_t now) {                 // 5ミリ秒ごと
     pad.track = bt.link == LINK_ON; pad_tick(&pad, now);
     if (bt.link == LINK_WAIT && bt.ready && bt.wait_until && pad_past(now, bt.wait_until)) { bt.wait_until = 0; gap_discoverable_control(0); }
-    if (bt.cid && !bt.ask && pad_past(now, bt.next)) { bt.ask = true; bt.next = now + 15; hid_device_request_can_send_now_event(bt.cid); }
+    if (bt.link == LINK_TRY) {
+        if (pad_past(now, bt.try_until)) { bt.want = false; bt_drop(); bt.link = LINK_WAIT; }       // 返事が無いまま固まらない
+        else if (bt.want && !bt_line()) { bt.want = false; if (hid_device_connect(bt.peer, &bt.cid)) { bt.cid = 0; bt.link = LINK_WAIT; } }
+    }
+    if (bt.link == LINK_ON && bt.ask && pad_past(now, bt.ask_at + 4000)) { if (pad.mode == PAD_ALLOW) pad_halt(&pad, WHY_LINK); bt_drop(); bt.link = LINK_WAIT; }       // つながったふりのまま、送れなくなった
+    if (bt.link == LINK_ON && bt.cid && !bt.ask && pad_past(now, bt.next)) { bt.ask = true; bt.ask_at = now; bt.next = now + 15; hid_device_request_can_send_now_event(bt.cid); }
 }
