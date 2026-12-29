@@ -71,7 +71,8 @@ let ver='__VER__',back=1000,alive=0;
 function link(){if(!id||closed)return;const g=ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/eye/'+id);
  g.onopen=()=>{back=1000;alive=Date.now();g.send('{"t":"hi"}');tellSrc();bar()};
  g.onmessage=e=>{alive=Date.now();if(e.data==='pong')return;let m;try{m=JSON.parse(e.data)}catch{return}
-  if(m.t==='who'){if(m.v){if(!ver)ver=m.v;else if(ver!==m.v){location.reload();return}}me=m.me;const was=src;src=m.src||'';if(role==='view'){if(!src){endView();msg('ボードをつないだパソコンかスマホで、このページが動くと映ります。')}else if(src!==was||!pcV)want()}bar()}
+  if(m.t==='who'){if(m.v){if(!ver)ver=m.v;else if(ver!==m.v){if(vt)endSrc();setTimeout(()=>location.reload(),900);return}        // 先にボードを放す。つかんだまま読み込み直すと、次に開けないことがある
+ }me=m.me;const was=src;src=m.src||'';if(role==='view'){if(!src){endView();msg('ボードをつないだパソコンかスマホで、このページが動くと映ります。')}else if(src!==was||!pcV)want()}bar()}
   else if(m.t==='shot')shots(m,g);else if(m.t==='ask')answer(m,g);else if(m.t==='rtc')rtc(m)};
  g.onclose=()=>{if(ws!==g)return;bar();setTimeout(()=>{if(ws===g)link()},back);back=Math.min(back*1.7,15000)}}
 const say=o=>{if(ws&&ws.readyState===1){ws.send(JSON.stringify(o));return true}return false};
@@ -149,7 +150,8 @@ function endSrc(){gen++;for(const t of[vt,at])if(t){t.onended=null;t.stop()}vt=a
 async function openV(dev){const base={deviceId:{exact:dev}},f=(S.get('fmt')||'').split('x').map(Number),L=f.length===3?[f,...FMT]:FMT;
  for(const rm of[{resizeMode:{exact:'none'}},{}])for(const[w,h,r]of L)try{return await navigator.mediaDevices.getUserMedia({video:{...base,width:{exact:w},height:{exact:h},frameRate:{min:r,ideal:60},...rm}})}catch(e){if(e.name!=='OverconstrainedError')throw e}
  return navigator.mediaDevices.getUserMedia({video:{...base,width:{ideal:3840},height:{ideal:2160},frameRate:{ideal:60}}})}
-async function startSrc(pick){if(opening)return;opening=true;const my=++gen;try{
+let openAt=0;
+async function startSrc(pick){if(opening&&Date.now()-openAt<15000)return;opening=true;openAt=Date.now();const my=++gen;try{      // 開けずに固まったら、15秒でやり直す
   if(!navigator.mediaDevices)throw new Error('このブラウザでは使えません');
   const l=await ask();let dev=l.find(d=>d.deviceId===S.get('dev'))||l.find(d=>d.label&&d.label===S.get('devn'));
   if(!dev&&!S.get('dev')){const c=l.filter(d=>BOARD.test(d.label));if(c.length===1)dev=c[0]}
@@ -165,10 +167,11 @@ async function startSrc(pick){if(opening)return;opening=true;const my=++gen;try{
   if(my!==gen){at&&at.stop();return}
   v.srcObject=new MediaStream([vt,at].filter(Boolean));msg('');sound();tellSrc();say({t:'hi'})
  }catch(e){const n=e.name;msg(n==='NotAllowedError'?'カメラの許可がオフです。アドレスの横のマークから、カメラとマイクを「許可」にしてください。':n==='NotReadableError'||n==='AbortError'?'ボードを開けません。OBSなど、ボードを使っているほかのソフトを閉じると、自動で始まります。':n==='NotFoundError'?(isPhone?'このスマホは、ボードをカメラとして認識していません。':'ボードが見つかりません。USBを挿すと、自動で始まります。'):'始められませんでした: '+(e.message||e))}
- finally{opening=false;bar()}}
+ finally{if(my===gen)opening=false;bar()}}
 function choose(l){show(`<h1>どれがSwitchの映像ですか？</h1><p class="sub">選んだ映像だけがClaudeから見えます。${isPhone?'ボードが一覧に無いときは、このスマホでは認識できていません。':''}</p><div class="pick">${l.map((d,i)=>`<button data-i="${i}"><b>${esc(d.label||'カメラ '+(i+1))}</b>${BOARD.test(d.label)?'ボードのようです':isPhone?'スマホのカメラ（Switchの画面に向けて使えます）':'ふつうのカメラかもしれません'}</button>`).join('')||'<p class="err">映像の入り口が1つもありません。</p>'}</div><div class="row"><button id="x">とじる</button></div>`);
  dlg.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{const d=l[b.dataset.i];S.set('dev',d.deviceId);S.set('devn',d.label);S.set('fmt',null);hide();endSrc();startSrc()});$('#x').onclick=hide}
-setInterval(()=>{if(role==='src'&&id&&!vt&&!opening&&!dlg.open&&S.get('dev'))startSrc()},5000);
+let still0=0;setInterval(()=>{if(role!=='src'||!id||dlg.open||!S.get('dev'))return;if(!vt){startSrc();return}
+ if(feed.cur&&Date.now()-feed.at<4000||v.readyState>=2&&!v.paused){still0=0;return}if(++still0>=3){still0=0;endSrc();msg('映像が止まったので、つなぎ直しています。');startSrc()}},5000);
 if(navigator.mediaDevices)navigator.mediaDevices.addEventListener('devicechange',()=>{if(role==='src'&&id&&!vt&&!dlg.open)startSrc()});
 
 /* ---- 映像を家の中で直接送る。中継所は、あいさつだけ渡す */

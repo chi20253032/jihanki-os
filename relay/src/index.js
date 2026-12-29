@@ -9,7 +9,7 @@ import RULES from './rules.txt';
 import VMAP from './vision.js';
 import * as BL from './blind.js';
 
-const VER = '1.5.2';          // 変わったら、開いているページが自分で読み直す
+const VER = '1.5.3';          // 変わったら、開いているページが自分で読み直す
 const SCREEN = PAGE_HTML.replace('/*VISION*/', () => VISION).replace('__VER__', VER);
 
 const KEY = /^[0-9a-f]{48}$/, ROOM = /^[0-9a-f]{64}$/, EYE = /^[\w-]{24}$/;
@@ -54,7 +54,8 @@ const TOOLS = [
   tool('play_look', '手順を動かし（保存しない）、終わったあとの画面を写真で見る。続けて押してよいと分かっている操作は、1回にまとめると速い。45秒より長い手順は、動かし始めたところで返る。人が「始めて」と言った操作だけを動かす。' + SEEN + '\n' + LANG, { text, wait: { type: 'number', minimum: 0, maximum: 10, description: '終わってから撮るまでの秒数。書かなければ0.2' } }, ['text']),
   tool('see', '写真を使わずに、画面を文字で知る。画面の種類（歩ける・文の途中・文の終わり・選択肢・スマホ・読み込み）と、地図の上の今の場所。text を true にすると、画面の文字も読む。まずこれを使い、足りないときだけ look を使う。お金の額は look でも確かめる。' + SEEN, { text: { type: 'boolean' }, area: { type: 'array', items: { type: 'number', minimum: 0, maximum: 100 }, minItems: 4, maxItems: 4, description: '文字を読む場所。[左, 上, 右, 下] を画面の何％かで書く' } }, [], true),
   tool('go', '地図を見ながら、自動で歩いて行く。水や家をよけて道を選び、ずれたら直す。50秒で着かなければ「まだ途中」と返るので、もう一度呼ぶ。enter を true にすると、着いたあと建物に入る。道は最初に決めて、まっすぐ速く歩く。人が頼んだときだけ使う。', { to: { type: 'string', maxLength: 20, description: '覚えた場所の名前か、地図の印の名前（案内所、たぬき商店、仕立て屋、博物館、飛行場、キャンプサイト、桟橋）' }, at: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '名前の代わりに [横, 縦] のマス。see や island の pos と同じ目盛り' }, enter: { type: 'boolean' },
-    blind: { type: 'boolean', description: '画面が見えるときの練習。目をつぶったつもりで歩き、着いてから答え合わせをする。続けて3回合うと、画面が無いときにも使える道になる' }, from: { type: 'string', maxLength: 20, description: '画面が無いときだけ。人が教えてくれた、今いる場所の名前' } }),
+    blind: { type: 'boolean', description: '画面が見えるときの練習。目をつぶったつもりで歩き、着いてから答え合わせをする。続けて3回合うと、画面が無いときにも使える道になる' }, from: { type: 'string', maxLength: 20, description: '画面が無いときだけ。人が教えてくれた、今いる場所の名前' },
+    via: { type: 'array', items: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }, maxItems: 6, description: '練習で通る曲がり角。[[横, 縦], …]。柵や家具は地図に映らないので、写真で見てよけたいときに書く。書くと、その道は選び直しになる' } }),
   tool('leave', '建物から外へ出て、地図が見えるまで待つ。人が頼んだときだけ使う。'),
   tool('talk', '会話を進める。文を読んでBで送り、選ぶ所か、会話の終わりで止まって、読んだ文を全部返す。選ぶことはしない。', { max: { type: 'integer', minimum: 1, maximum: 20, description: '最大でいくつの文を進めるか。書かなければ12' } }),
   tool('choose', '会話の選択肢を1つ選ぶ。何を選ぶかを人が決めたときだけ使う。お金やマイルを使う、元に戻せないことは、額を人に見せて返事をもらってから。', { text: { type: 'string', maxLength: 40, description: '選ぶ文。一部だけでもよい' } }, ['text']),
@@ -253,11 +254,12 @@ async function dark(m, a, room, eye, key, { ask, play, wait }) {
   else if (a.from) { pos = B.exits[a.from] || B.places[a.from]; if (!pos) return say(`「${a.from}」はまだ覚えていません`, true); }
   else if (fresh) pos = pose.pos;
   if (!pos) return say('今いる場所が分かりません。人に聞いて、from に場所の名前を書いてください', true);
-  const id = `${a.to || P.join(',')}${a.enter ? 'に入る' : ''}`, near = Object.entries(B.routes).filter(([, x]) => x.to === id && Math.hypot(x.p0[0] - pos[0], x.p0[1] - pos[1]) < 0.7).sort((x, y) => y[1].ok - x[1].ok)[0];
-  let name = near?.[0], R = near?.[1];
+  const id = `${a.to || P.join(',')}${a.enter ? 'に入る' : ''}`, near = Object.entries(B.routes).filter(([, x]) => x.to === id && Math.hypot(x.p0[0] - pos[0], x.p0[1] - pos[1]) < 1.2).sort((x, y) => y[1].ok - x[1].ok)[0];
+  let name = near?.[0], R = eyes && a.via?.length ? null : near?.[1];
   if (!eyes && !(R?.ok >= BL.NEED)) return say({ ok: false, why: `画面が無いときに歩けるのは、見ながら${BL.NEED}回続けて合った道だけです`, ready: Object.entries(B.routes).filter(([, x]) => x.ok >= BL.NEED).map(([k]) => k), pos }, true);
-  if (!R) { const L = await eye.plan(pos, P); if (!L) return say('そこまでの道が見つかりません', true); const from = Object.entries(B.places).map(([n, q]) => [n, Math.hypot(q[0] - pos[0], q[1] - pos[1])]).sort((x, y) => x[1] - y[1])[0]; name = `${from && from[1] < 2 ? from[0] : pos.map(Math.round).join(',')}→${id}`; R = { to: id, p0: pos, legs: L, ok: 0, miss: 0, bias: [0, 0] }; }
-  const G = BL.program(R.legs, { ...BL.MODEL, ...B.model }, R.bias); if (G.sec > 42) return say('長すぎます。途中の場所に名前を付けて、2回に分けてください', true);
+  if (!R) { const L = a.via?.length ? BL.lines([pos, ...a.via, P]) : await eye.plan(pos, P); if (!L) return say('そこまでの道が見つかりません', true); const from = Object.entries(B.places).map(([n, q]) => [n, Math.hypot(q[0] - pos[0], q[1] - pos[1])]).sort((x, y) => x[1] - y[1])[0]; name = `${from && from[1] < 2 ? from[0] : pos.map(Math.round).join(',')}→${id}`; R = { to: id, p0: pos, legs: L, ok: 0, miss: 0, bias: [0, 0] }; }
+  const G = BL.program(R.legs, { ...BL.MODEL, ...B.model }, R.bias.map((b, i) => b + pos[i] - R.p0[i]));        // 立つ場所が少しちがう分も、最後の1本で直す
+  if (G.sec > 42) return say('長すぎます。途中の場所に名前を付けて、2回に分けてください', true);
   const n0 = (await room.ask({ do: 'felt', from: 1 << 29 }, key)).r?.n || 0, p = await play(G.text); if (p.e) return say(p.e, true);
   const till = Date.now() + G.sec * 1000 + 350;
   while (Date.now() < till) {
@@ -274,6 +276,11 @@ async function dark(m, a, room, eye, key, { ask, play, wait }) {
     if (eyes && good && q) await eye.blind('feel', { name: '扉に入る', f: q.f }); if (!eyes && q) { door = BL.guess(B.book, q.f); sure = door.name === '扉に入る'; }
   }
   if (!eyes) { await eye.blind('pose', a.enter ? { in: a.to || null } : { pos: P }); return say({ ok: true, sure, route: name, seconds: cut(G.sec), door, note: sure ? undefined : '練習どおりに動きました。画面では確かめていません' }); }
+  if (Math.hypot(...err) > 1.6) {           // 途中で何かに当たった。その場所を覚えて、次は別の道を選ぶ
+    const at = [P[0] + err[0], P[1] + err[1]], w = BL.hit(R.legs, pos, at); if (w) await eye.blind('wall', w);
+    await eye.blind('route', { name, r: null }); await eye.blind('pose', { pos: at });
+    return say({ ok: false, route: name, off: err.map(cut), stopped: at.map(cut), wall: w, note: '途中で何かに当たりました。そこに物があると覚えたので、次は別の道を選びます。写真で見て via に曲がり角を書いてもよいです' });
+  }
   // 答え合わせ。いつも同じ向きにずれる分は、次から直す
   R = { ...R, ok: good ? R.ok + 1 : 0, miss: good ? 0 : R.miss + 1, bias: R.bias.map((b, i) => cut(Math.max(-3, Math.min(3, b + err[i] * 0.6)))) };
   await eye.blind('route', { name, r: R.miss >= 3 ? null : R }); await eye.blind('pose', a.enter && good ? { in: a.to || null } : { pos: [P[0] + err[0], P[1] + err[1]] });
@@ -441,6 +448,7 @@ export class Room extends DurableObject {
     if (act === 'atlas') { if (typeof x?.grid === 'string' && x.grid.length === VMAP.GW * VMAP.GH) await put('atlas', { grid: x.grid, trod: (x.trod || []).slice(-6000), objs: x.objs || {}, signs: (x.signs || []).slice(0, 40) }); }
     else if (act === 'pose') await put('pose', { pos: x.pos || null, in: x.in || null, at: Date.now() });
     else if (act === 'left') { const q = await get('pose', {}), E = await get('exits', {}); if (q.in) { E[q.in] = x.map(v => Math.round(v * 100) / 100); await put('exits', E); } await put('pose', { pos: x, in: null, at: Date.now() }); }
+    else if (act === 'wall') { const L = await get('walls', []), c = Math.floor(x[1]) * VMAP.GW + Math.floor(x[0]); await put('walls', [...L.filter(v => v !== c), c].slice(-200)); }
     else if (act === 'model') await put('model', x);
     else if (act === 'wave') await put('wave', x);
     else if (act === 'route') { const R = await get('routes', {}); if (x.r) R[x.name] = x.r; else delete R[x.name]; const K = Object.keys(R); if (K.length > 80) delete R[K.sort((a, b) => R[a].ok - R[b].ok)[0]]; await put('routes', R); }
@@ -450,7 +458,10 @@ export class Room extends DurableObject {
     else if (act === 'unskill') { const B = await get('skills', {}); delete B[x]; await put('skills', B); return Object.keys(B); }
     return {};
   }
-  async plan(from, to) { const A = await this.ctx.storage.get('atlas'); return A ? BL.plan(A, from, to) : null; }
+  async plan(from, to) {
+    const A = await this.ctx.storage.get('atlas'), W = await this.ctx.storage.get('walls') || []; if (!A) return null;
+    return BL.plan({ ...A, objs: { ...A.objs, ...Object.fromEntries(W.map(c => [c, 9])) } }, from, to) || BL.plan(A, from, to);
+  }
   async near(p) { const L = Object.entries(await this.places()).map(([n, q]) => [n, Math.round(Math.hypot(q[0] - p[0], q[1] - p[1]))]).sort((a, b) => a[1] - b[1])[0]; return L ? `${L[0]}から${L[1]}マス` : undefined; }
   eyeMessage(w, m, s) {
     if (m.t === 'ans') { if (s.src && Number.isInteger(m.n)) this.wait.get(`a${m.n}`)?.(m.r); return; }

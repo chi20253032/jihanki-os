@@ -82,6 +82,13 @@ try:
         for k in range(3): s1 = call("skill", name="待つ", text="wait 0.2", expect="歩ける", run=True) if not k else call("skill", name="待つ", run=True)
         ok(s1["ok"] and s1["streak"] == 3, "決まった操作も、続けて合った回数を数える")
         vib((), [wave(500, 700, 90, 90)]); s = call("feel", save="掘る"); vib((), [wave(65300, 300, 60, 50), wave(900, 700, 90, 90), wave(3000, 500, 20, 20)]); s = call("feel"); print("  ", s); ok([w["name"] for w in s["waves"]] == ["扉に入る", "掘る", None], "振動の波の形で見分け、知らないものは知らないと答える")
+        put(50, 44); a.evaluate("G.box=[52,42,2,4]"); s = call("go", at=[58, 44], blind=True); print("  ", s); ok(not s["ok"] and s["wall"], "地図に無い物に当たったら、その場所を覚える")
+        for k in range(4):
+            s = a.evaluate("G.x=50;G.y=44;G.vx=G.vy=0;G.q=[]") or a.wait_for_timeout(500) or call("go", at=[58, 44], blind=True); print("  ", s)
+            if s["ok"]: break
+        ok(s["ok"], "次からは、よけて通る")
+        a.evaluate("G.x=50;G.y=44;G.vx=G.vy=0;G.q=[]"); a.wait_for_timeout(500); s = call("go", at=[58, 45], blind=True, via=[[50, 48], [58, 48]]); print("  ", s); ok(s["ok"] and s["legs"] == 3, "曲がり角を書くと、そのとおりに歩く"); a.evaluate("G.box=[0,0,0,0]")
+        a.evaluate("endSrc();opening=true;openAt=Date.now()-20000;gen++"); a.wait_for_timeout(9000); ok(call("see").get("pos") is not None, "ボードを開けずに固まっても、自動で始め直す")
         eyes(False); put(50, 44); s = call("see"); ok(s["blind"] and s["routes"] == ["広場→家に入る"], "画面が無いときは、覚えている場所だと断って答える")
         vib((), [wave(500, 300, 60, 50)]); s = call("go", to="家", enter=True); ok(not s["ok"], "どこにいるか分からなければ、歩かない"); s = call("go", at=[60, 60], **{"from": "広場"}); ok(not s["ok"] and "練習" in s["why"] or "3回" in s["why"], "練習していない道は、画面なしでは歩かない")
         t = time.time(); s = call("go", to="家", enter=True, **{"from": "広場"}); print("   画面なし %.1f秒" % (time.time() - t), s, G("mode")); ok(s["ok"] and s["sure"] and G("mode") == "room", "画面なしで、橋を渡って家に入り、振動で入れたと分かる")

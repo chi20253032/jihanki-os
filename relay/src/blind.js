@@ -16,6 +16,14 @@ export function plan(atlas, from, to) {
   const G = V.legs(atlas.grid, R.cost, R.path, from);
   return G.pts.slice(1).map((b, i) => { const x = b[0] - G.pts[i][0], y = b[1] - G.pts[i][1], l = hyp(x, y) || 0.01; return [+(x / l).toFixed(4), +(y / l).toFixed(4), +l.toFixed(2), G.run[i] && l > 6 ? 1 : 0]; });
 }
+// 曲がり角を順に結ぶ
+export const lines = P => P.slice(1).map((b, i) => { const x = b[0] - P[i][0], y = b[1] - P[i][1], l = hyp(x, y) || 0.01; return [+(x / l).toFixed(4), +(y / l).toFixed(4), +l.toFixed(2), 0]; }).filter(l => l[2] > 0.2);
+// 止まった場所から、道のどこで何に当たったかを出す。返すのは、物があるマス
+export function hit(legs, from, at) {
+  let p = from, best = null;
+  for (const [x, y, l] of legs) { const t = Math.max(0, Math.min(l, (at[0] - p[0]) * x + (at[1] - p[1]) * y)), d = hyp(p[0] + x * t - at[0], p[1] + y * t - at[1]); if (l - t > 0.6 && (!best || d < best.d - 0.2)) best = { d, x, y }; p = [p[0] + x * l, p[1] + y * l]; }
+  return best && best.d < 2.5 ? [+(at[0] + best.x).toFixed(1), +(at[1] + best.y).toFixed(1)] : null;
+}
 // 道を、1回で送れる手順にする。角ごとに止まるので、すべる分が毎回同じになる
 export function program(legs, model, bias = [0, 0]) {
   const L = legs.map(l => [...l]), out = []; let sec = 0;
