@@ -99,6 +99,7 @@ class App:
         self.web.test = bool(self.cfg.get("test"))
         self.guest = portal.Guest(self.d["settings"], self.wlan, self.k.log, self.cfg.get("guest_dns", 53))
         self.base = Base(self.k.log)
+        self.tls = not self.base.trial or updater.can_tls()     # 大きな続きのメモリが要るので、起動してすぐ、細切れになる前に確かめる
         self.guard = Guard(self.k.log)
         self.web.guard = self.guard
         self.token = "%s-%s" % (self.ver["version"], self.ver["build"])
@@ -1547,7 +1548,7 @@ class App:
         self.boot.healthy()
         self.k.remember()
         if self.base.trial:         # 新しい土台は、Wi-Fiと画面が動いて初めて正式採用
-            if not updater.can_tls():       # これを採用すると、二度と更新できなくなる
+            if not self.tls:       # これを採用すると、二度と更新できなくなる
                 self.base.back("新しい土台ではGitHubと話せないので、前の土台に戻します")
             for _ in range(self.cfg.get("base_health", 45)):
                 if self.wlan.isconnected() and await self.self_test():

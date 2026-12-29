@@ -379,10 +379,8 @@ class Main:
             self.halt()
         elif k == "text":
             return {"x": self.text(self.find(b["id"]))}
-        elif k == "felt":
-            return self.felt(b.get("from", 0))
-        elif k == "raw":
-            return self.raw(b.get("from", 0))
+        elif k in ("felt", "raw"):
+            return self.waves(k, b.get("from", 0))
         elif k == "live":               # 専用の通信が使えないときの、予備の道
             self.live_in(b)
             return {"ok": True}
@@ -471,17 +469,14 @@ class Main:
             self.note = "続きを動かせませんでした。" + str(e)
             self.log(w, self.note)
 
-    def felt(self, n):
-        """Switchから来た振動。[番号, 何ミリ秒前, 長さ(ミリ秒), 強さ(0〜100), 高い音, 低い音]"""
-        if not hasattr(jpad, "felt"):
+    def waves(self, k, n):
+        """Switchから来た振動。felt は [番号, 何ミリ秒前, 長さ(ミリ秒), 強さ(0〜100), 高い音, 低い音]。raw は届いた形のままで、10バイトずつ [時刻の下16ビット, 左右4バイトずつ]"""
+        if not hasattr(jpad, k):
             raise ApiError("新しい土台に更新すると使えます", 409)
-        return {"n": jpad.state()[13], "rows": jpad.felt(num(n, 0, 1 << 30, "番号"))}
-
-    def raw(self, n):
-        """振動の波を、届いた形のまま。10バイトずつ [時刻の下16ビット, 左右4バイトずつ]"""
-        if not hasattr(jpad, "raw"):
-            raise ApiError("新しい土台に更新すると使えます", 409)
-        n, t, d = jpad.raw(num(n, 0, 1 << 30, "番号"))
+        n = num(n, 0, 1 << 30, "番号")
+        if k == "felt":
+            return {"n": jpad.state()[13], "rows": jpad.felt(n)}
+        n, t, d = jpad.raw(n)
         return {"n": n, "t": t, "d": binascii.b2a_base64(d).decode().strip()}
 
     def tune(self):
@@ -624,10 +619,8 @@ class Main:
             self.drop(L)
             self.log(who, "マクロを%d個消しました" % len(L))
             return {"deleted": [m["n"] for m in L], "left": len(self.s["macros"])}
-        elif k == "felt":
-            return self.felt(b.get("from", 0))
-        elif k == "raw":
-            return self.raw(b.get("from", 0))
+        elif k in ("felt", "raw"):
+            return self.waves(k, b.get("from", 0))
         else:
             raise ApiError("その操作はありません", 404)
         v = self.view()

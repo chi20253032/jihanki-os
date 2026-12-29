@@ -14,11 +14,12 @@ class UpdateError(Exception):
 
 def can_tls():
     """GitHubと話すための部品がそろっているか。無い土台は採用しない"""
+    gc.collect()
     try:
         import ssl
         ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         return True
-    except (ImportError, AttributeError, OSError, ValueError):
+    except (ImportError, AttributeError, OSError, ValueError, MemoryError):
         return False
 
 
