@@ -9,7 +9,7 @@ import RULES from './rules.txt';
 import VMAP from './vision.js';
 import * as BL from './blind.js';
 
-const VER = '1.5.1';          // 変わったら、開いているページが自分で読み直す
+const VER = '1.5.2';          // 変わったら、開いているページが自分で読み直す
 const SCREEN = PAGE_HTML.replace('/*VISION*/', () => VISION).replace('__VER__', VER);
 
 const KEY = /^[0-9a-f]{48}$/, ROOM = /^[0-9a-f]{64}$/, EYE = /^[\w-]{24}$/;
@@ -241,8 +241,8 @@ async function dark(m, a, room, eye, key, { ask, play, wait }) {
     const at = await ask('atlas'), q = await still(); if (!q.pos || !at.grid) return say('地図が見えないので、測れません', true); await eye.blind('atlas', at);
     const ok = (dx, dy, n) => { let i = 1; for (; i <= n; i++) for (const s of [-1, 0, 1]) if (!':=#.s'.includes(at.grid[Math.floor(q.pos[1] + dy * i + (dx ? s : 0)) * VMAP.GW + Math.floor(q.pos[0] + dx * i + (dy ? s : 0))])) return i - 1; return n; };
     const [d, room0] = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(d => [d, ok(...d, 11)]).sort((x, y) => y[1] - x[1])[0]; if (room0 < 8) return say(`まっすぐ空いた所が${room0}マスしかありません。もっと広い道や広場で使ってください`, true);
-    const M = {};
-    for (const [k, plus, T] of [['w', '', [0.4, 0.8, 1.5]], ['r', '+B', [0.4, 0.8, room0 > 10 ? 1.4 : 1.1]]]) { const P = [];
+    const M = {}; await play(`l(${-d[0] * 100},${d[1] * 100}) 0.25`); await sleep(0.9);        // 短い動きは、向きを変えるかどうかで進み方が変わる。いつも向きを変えてから測る
+    for (const [k, plus, T] of [['w', '', [0.8, 1.4, room0 > 9 ? 2 : 1.7]], ['r', '+B', [0.8, 1.1, room0 > 9 ? 1.5 : 1.3]]]) { const P = [];
       for (const t of T) for (const s of [1, -1]) { const p0 = (await still()).pos, p = await play(`l(${d[0] * s * 100},${-d[1] * s * 100})${plus} ${t}`); if (p.e || !p0) return say(p.e || '地図が見えなくなりました', true); await sleep(t + 0.7); const p1 = (await still()).pos; if (!p1) return say('地図が見えなくなりました', true); P.push([t, ((p1[0] - p0[0]) * d[0] + (p1[1] - p0[1]) * d[1]) * s]); }
       const f = BL.fit(P); if (!f || f.off > 0.7) return say({ ok: false, why: '何かに当たったのか、測った値がそろいませんでした', samples: P.map(x => x.map(cut)) }); M[k] = f; }
     await eye.blind('model', M); return say({ ok: true, walk: M.w, run: M.r });

@@ -29,6 +29,10 @@ export function program(legs, model, bias = [0, 0]) {
 }
 // 測った [秒, 進んだマス] から、速さとすべる分を出す
 export function fit(P) {
+  const f = line(P); if (P.length < 5 || f && f.off < 0.4) return f;
+  const L = P.map((_, i) => line(P.filter((_, j) => j !== i))).filter(Boolean).sort((a, b) => a.off - b.off); return L[0] || f;      // 1回だけ外れた値は捨てる
+}
+function line(P) {
   const n = P.length; if (n < 3) return null;
   const a = P.reduce((s, p) => s + p[0], 0) / n, b = P.reduce((s, p) => s + p[1], 0) / n, k = P.reduce((s, p) => s + (p[0] - a) ** 2, 0);
   const v = P.reduce((s, p) => s + (p[0] - a) * (p[1] - b), 0) / k, c = b - v * a, off = Math.max(...P.map(p => Math.abs(v * p[0] + c - p[1])));
