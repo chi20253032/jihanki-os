@@ -6,8 +6,10 @@ import { DurableObject } from 'cloudflare:workers';
 import PAGE_HTML from './screen.html';
 import VISION from './vision.txt';
 import RULES from './rules.txt';
+import VMAP from './vision.js';
+import * as BL from './blind.js';
 
-const VER = '1.4.1';          // 変わったら、開いているページが自分で読み直す
+const VER = '1.5.0';          // 変わったら、開いているページが自分で読み直す
 const SCREEN = PAGE_HTML.replace('/*VISION*/', () => VISION).replace('__VER__', VER);
 
 const KEY = /^[0-9a-f]{48}$/, ROOM = /^[0-9a-f]{64}$/, EYE = /^[\w-]{24}$/;
@@ -51,7 +53,8 @@ const TOOLS = [
     area: { type: 'array', items: { type: 'number', minimum: 0, maximum: 100 }, minItems: 4, maxItems: 4, description: '見る場所。[左, 上, 右, 下] を画面の何％かで書く。例: 右下の4分の1は [50,50,100,100]' } }, [], true),
   tool('play_look', '手順を動かし（保存しない）、終わったあとの画面を写真で見る。続けて押してよいと分かっている操作は、1回にまとめると速い。45秒より長い手順は、動かし始めたところで返る。人が「始めて」と言った操作だけを動かす。' + SEEN + '\n' + LANG, { text, wait: { type: 'number', minimum: 0, maximum: 10, description: '終わってから撮るまでの秒数。書かなければ0.2' } }, ['text']),
   tool('see', '写真を使わずに、画面を文字で知る。画面の種類（歩ける・文の途中・文の終わり・選択肢・スマホ・読み込み）と、地図の上の今の場所。text を true にすると、画面の文字も読む。まずこれを使い、足りないときだけ look を使う。お金の額は look でも確かめる。' + SEEN, { text: { type: 'boolean' }, area: { type: 'array', items: { type: 'number', minimum: 0, maximum: 100 }, minItems: 4, maxItems: 4, description: '文字を読む場所。[左, 上, 右, 下] を画面の何％かで書く' } }, [], true),
-  tool('go', '地図を見ながら、自動で歩いて行く。水や家をよけて道を選び、ずれたら直す。50秒で着かなければ「まだ途中」と返るので、もう一度呼ぶ。enter を true にすると、着いたあと建物に入る。道は最初に決めて、まっすぐ速く歩く。人が頼んだときだけ使う。', { to: { type: 'string', maxLength: 20, description: '覚えた場所の名前か、地図の印の名前（案内所、たぬき商店、仕立て屋、博物館、飛行場、キャンプサイト、桟橋）' }, at: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '名前の代わりに [横, 縦] のマス。see や island の pos と同じ目盛り' }, enter: { type: 'boolean' } }),
+  tool('go', '地図を見ながら、自動で歩いて行く。水や家をよけて道を選び、ずれたら直す。50秒で着かなければ「まだ途中」と返るので、もう一度呼ぶ。enter を true にすると、着いたあと建物に入る。道は最初に決めて、まっすぐ速く歩く。人が頼んだときだけ使う。', { to: { type: 'string', maxLength: 20, description: '覚えた場所の名前か、地図の印の名前（案内所、たぬき商店、仕立て屋、博物館、飛行場、キャンプサイト、桟橋）' }, at: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '名前の代わりに [横, 縦] のマス。see や island の pos と同じ目盛り' }, enter: { type: 'boolean' },
+    blind: { type: 'boolean', description: '画面が見えるときの練習。目をつぶったつもりで歩き、着いてから答え合わせをする。続けて3回合うと、画面が無いときにも使える道になる' }, from: { type: 'string', maxLength: 20, description: '画面が無いときだけ。人が教えてくれた、今いる場所の名前' } }),
   tool('leave', '建物から外へ出て、地図が見えるまで待つ。人が頼んだときだけ使う。'),
   tool('talk', '会話を進める。文を読んでBで送り、選ぶ所か、会話の終わりで止まって、読んだ文を全部返す。選ぶことはしない。', { max: { type: 'integer', minimum: 1, maximum: 20, description: '最大でいくつの文を進めるか。書かなければ12' } }),
   tool('choose', '会話の選択肢を1つ選ぶ。何を選ぶかを人が決めたときだけ使う。お金やマイルを使う、元に戻せないことは、額を人に見せて返事をもらってから。', { text: { type: 'string', maxLength: 40, description: '選ぶ文。一部だけでもよい' } }, ['text']),
@@ -59,6 +62,9 @@ const TOOLS = [
   tool('check', '地図の一部を、1マス1文字で細かく見る。崖の工事の前と後に使うと、掘り残し（^ が残る）や、まちがえて作った崖が、マスの場所つきで分かる。^ は水際や砂浜との境目にも出るので、前と比べて見る。キャラのピンの下は、少し前の様子になる。', { box: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 127 }, minItems: 4, maxItems: 4, description: '[左, 上, 右, 下] のマス。pos と同じ目盛り。最大60×60' } }, ['box'], true),
   tool('places', '場所の名前を覚える、消す、一覧を見る。何も書かなければ一覧。at を書かなければ、今いる場所を覚える。', { save: { type: 'string', maxLength: 20 }, at: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }, forget: { type: 'string', maxLength: 20 } }),
   tool('rules', 'あつ森の決まりのメモ。知らない操作の前に見る。c が game は、この島で確かめたこと、web はネットの話、unsure はあいまい。', { topic: { type: 'string', maxLength: 30, description: '書かなければ題の一覧' } }, [], true),
+  tool('tune', '画面が見えるときに、歩く速さとすべる分を測る（約35秒）。画面が無いときに正確に歩くため。左右か上下に12マスほど空いた、道や広場で使う。人が頼んだときだけ使う。'),
+  tool('skill', '決まった操作に名前を付けて覚える。何も書かなければ一覧。text を書くと覚え、run で動かす。画面が見えるときは、終わりの画面の種類が expect と合うかを確かめ、続けて3回合うと、画面が無いときにも使える。お金を使う操作、元に戻せない操作は入れない。人が頼んだときだけ動かす。', { name: { type: 'string', maxLength: 20 }, text: { type: 'string', maxLength: 2000, description: 'マクロの言葉で書いた手順。40秒まで' }, expect: { type: 'string', maxLength: 10, description: '終わりの画面の種類（see の what）' }, run: { type: 'boolean' }, forget: { type: 'boolean' } }),
+  tool('feel', '新しく来た振動の波を、覚えた振動とくらべて名前を当てる。save に名前を書くと、いちばん長い波をその名前で覚える。画面で何が起きたかを確かめてから覚えさせる。', { save: { type: 'string', maxLength: 20 }, forget: { type: 'string', maxLength: 20 } }),
   tool('halt', '動いているマクロをやめて、ボタンを全部はなす。'),
   tool('emergency_stop', '緊急停止。すぐに全部はなして、人がアプリで解除するまで何も受け付けなくする。人に「止めて」と強く言われたとき、危ないと思ったときに使う。'),
 ];
@@ -94,11 +100,12 @@ async function smart(m, room, eye, key) {
   const stop = () => play('free\nwait 0.02');
   const wait = (f, max, hold) => ask('wait', { for: f, max, hold }, max * 1000 + 6000);
   if (m.name === 'rules') { const t = JSON.parse(RULES).topics, k = a.topic && Object.keys(t).filter(x => x.includes(a.topic) || a.topic.includes(x)); return k?.length ? say(Object.fromEntries(k.map(x => [x, t[x].map(f => [f.f, f.c])]))) : say({ topics: Object.keys(t) }); }
+  if (['tune', 'skill', 'feel'].includes(m.name) || m.name === 'go' && (a.blind || !await eye.awake()) || ['see', 'leave'].includes(m.name) && !await eye.awake()) return dark(m, a, room, eye, key, { ask, play, stop, wait });
   if (m.name === 'see') {
     const x = { text: !!a.text }; if (Array.isArray(a.area) && a.area.length === 4) x.box = [a.area[0] * 19.2, a.area[1] * 10.8, (a.area[2] - a.area[0]) * 19.2, (a.area[3] - a.area[1]) * 10.8].map(Math.round);
     if (x.box && (x.box[2] < 16 || x.box[3] < 16)) return say('area は [左, 上, 右, 下] を0〜100で書いてください', true);
     const r = await ask('see', x, 45000); if (r.e) return say(r.e, true);
-    if (r.text) r.text = dig(r.text); if (r.choice) r.choice = dig(r.choice); if (r.pos) r.near = await eye.near(r.pos); return say(r);
+    if (r.text) r.text = dig(r.text); if (r.choice) r.choice = dig(r.choice); if (r.pos) { r.near = await eye.near(r.pos); await eye.blind('pose', { pos: r.pos }); } return say(r);
   }
   if (m.name === 'island') { const r = await ask('island'); if (r.e) return say(r.e, true); return say(r.rows.join('\n') + '\n' + JSON.stringify({ pos: r.pos, from: r.from, scale: r.scale, legend: r.legend + '。signs は地図の丸い印（名前と、印のまん中）、objs は地図に無い物に当たって覚えた所', places: await eye.places(), ...(({ e, ...x }) => x)(await ask('signs')) })); }
   if (m.name === 'check') { const b = a.box; if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isInteger) || b[0] < 0 || b[1] < 0 || b[2] > 127 || b[3] > 103 || b[2] < b[0] || b[3] < b[1] || b[2] - b[0] > 59 || b[3] - b[1] > 59) return say('box は [左, 上, 右, 下] のマスで、60×60までにしてください', true); const r = await ask('part', { box: b }); return say(r.e || r, !!r.e); }
@@ -110,8 +117,8 @@ async function smart(m, room, eye, key) {
   }
   if (m.name === 'leave') {
     const p = await play('l(0,-100) 1.6'); if (p.e) return say(p.e, true);
-    const x = await wait('読み込み', 4); if (!x.ok) return say({ ok: false, what: x.what, note: '外に出られませんでした。出口の正面にいないかもしれません' });
-    const y = await wait('歩ける', 15, 3); return say({ ok: y.ok, what: y.what, pos: y.pos });
+    const x = await wait('読み込み', 4); if (x.ok) await stop(); if (!x.ok) return say({ ok: false, what: x.what, note: '外に出られませんでした。出口の正面にいないかもしれません' });
+    const y = await wait('歩ける', 15, 3); if (y.ok && y.pos) await eye.blind('left', y.pos); return say({ ok: y.ok, what: y.what, pos: y.pos });
   }
   if (m.name === 'go') {
     let P = a.to ? (await eye.places())[a.to] : null;
@@ -157,6 +164,7 @@ async function smart(m, room, eye, key) {
       }
     }
     await stop();
+    { const q = await ask('atlas'); if (q.grid) await eye.blind('atlas', q); await eye.blind('pose', { pos: r.pos }); }
     if (!a.enter) return say({ ok: true, pos: r.pos, sends, seconds: +((Date.now() - t00) / 1000).toFixed(1), late: +late.toFixed(2) });
     for (const dx of [0, 0, 0.7, -0.7]) {
       for (let k = 0; k < 3; k++) {                       // 扉のまん中に合わせる
@@ -166,7 +174,7 @@ async function smart(m, room, eye, key) {
       }
       const p = await play('l(0,100) 0.7; wait 0.15; A 0.1'); if (p.e) return say(p.e, true);
       const x = await wait('読み込み|文の途中|文の終わり|選択肢', 3.5, 1);
-      if (x.what === '読み込み') { const y = await wait('shown', 15, 6); return say({ ok: y.ok, inside: true, what: y.what }); }
+      if (x.what === '読み込み') { const y = await wait('shown', 15, 6); await eye.blind('pose', { in: a.to || null }); return say({ ok: y.ok, inside: true, what: y.what }); }
       if (x.ok) return say({ ok: false, what: x.what, note: '入る前に、文が出ました。see で読んでください' });
     }
     return say({ ok: false, why: '着きましたが、入れませんでした。閉まっているか、扉の正面ではないかもしれません', pos: r.pos });
@@ -197,7 +205,81 @@ async function smart(m, room, eye, key) {
   }
   return say({ ok: false, why: '選べませんでした' }, true);
 }
-const SMART = ['see', 'go', 'leave', 'talk', 'choose', 'island', 'places', 'rules', 'check'];
+// ---- 画面が無いとき、または見ながらの練習
+const cut = x => Math.round(x * 100) / 100;
+async function dark(m, a, room, eye, key, { ask, play, wait }) {
+  const eyes = await eye.awake(), B = await eye.blind('get'), pose = B.pose || {}, fresh = Date.now() - (pose.at || 0) < 1800000;
+  const waves = async (n = B.wave || 0) => { const r = await room.ask({ do: 'raw', from: n }, key); if (r.e) return { e: r.e }; await eye.blind('wave', r.r.n); return { n: r.r.n, L: BL.waves(r.r.d) }; };
+  if (m.name === 'see') return say({ blind: true, note: '画面が届いていないので、覚えている場所です。人が手で動かしたあとは、当てになりません', pos: fresh ? pose.pos : null, inside: fresh ? pose.in : null, near: fresh && pose.pos ? await eye.near(pose.pos) : undefined, minutes: pose.at ? Math.round((Date.now() - pose.at) / 60000) : null, routes: Object.entries(B.routes).filter(([, r]) => r.ok >= BL.NEED).map(([k]) => k) });
+  if (m.name === 'feel') {
+    if (a.forget) return say(await eye.blind('unfeel', a.forget));
+    const w = await waves(); if (w.e) return say(w.e, true);
+    if (!w.L.length) return say({ waves: 0, book: Object.keys(B.book), note: '前に見てから、振動は来ていません' });
+    if (a.save) { const q = w.L.reduce((x, y) => y.ms > x.ms ? y : x); if (q.ms < 60) return say('短すぎて覚えられません', true); await eye.blind('feel', { name: a.save, f: q.f }); return say({ saved: a.save, ms: q.ms, like: BL.guess(B.book, q.f) }); }
+    return say({ waves: w.L.map(q => ({ ms: q.ms, ...BL.guess(B.book, q.f) })) });
+  }
+  if (m.name === 'skill') {
+    if (!a.name) return say(Object.fromEntries(Object.entries(B.skills).map(([k, s]) => [k, { ok: s.ok, expect: s.expect, ready: s.ok >= BL.NEED }])));
+    if (a.forget) return say(await eye.blind('unskill', a.name));
+    if (a.text) { const t = await room.ask({ do: 'try', text: a.text }, key); if (t.e) return say(t.e, true); if (t.r.seconds > 40) return say('40秒までにしてください', true); if (!a.expect) return say('expect に、終わりの画面の種類を書いてください', true); await eye.blind('skill', { name: a.name, text: a.text, expect: a.expect, ok: 0, sec: t.r.seconds }); if (!a.run) return say({ saved: a.name }); }
+    const s = (await eye.blind('get')).skills[a.name]; if (!s) return say(`「${a.name}」はまだ覚えていません`, true);
+    if (!a.run) return say(s);
+    if (!eyes && s.ok < BL.NEED) return say(`画面が無いときに使えるのは、見ながら${BL.NEED}回続けて成功したものだけです（今は${s.ok}回）`, true);
+    const p = await play(s.text); if (p.e) return say(p.e, true); await sleep(s.sec + 0.6);
+    if (!eyes) return say({ ok: true, sure: false, note: '同じ手順を動かしました。画面では確かめていません' });
+    const r = await ask('see'), good = r.what === s.expect; await eye.blind('skill', { ...s, ok: good ? s.ok + 1 : 0 });
+    return say({ ok: good, what: r.what, expect: s.expect, streak: good ? s.ok + 1 : 0 });
+  }
+  if (m.name === 'leave') {
+    if (!fresh || !pose.in || !B.exits[pose.in]) return say('どの建物の中にいるか分からないので、画面なしでは出られません', true);
+    const p = await play('l(0,-100) 1.6'); if (p.e) return say(p.e, true);
+    await sleep(9); await eye.blind('pose', { pos: B.exits[pose.in] }); return say({ ok: true, sure: false, pos: B.exits[pose.in], note: `${pose.in}の前に出たはずです` });
+  }
+  const still = async () => { let q = await ask('see'); for (let i = 0; i < 12; i++) { await sleep(0.18); const n = await ask('see'); if (!n.pos) return n; if (q.pos && Math.hypot(n.pos[0] - q.pos[0], n.pos[1] - q.pos[1]) < 0.06) return n; q = n; } return q; };
+  if (m.name === 'tune') {
+    if (!eyes) return say('速さを測るには、画面が必要です', true);
+    const at = await ask('atlas'), q = await still(); if (!q.pos || !at.grid) return say('地図が見えないので、測れません', true); await eye.blind('atlas', at);
+    const ok = (dx, dy, n) => { let i = 1; for (; i <= n; i++) for (const s of [-1, 0, 1]) if (!':=#.s'.includes(at.grid[Math.floor(q.pos[1] + dy * i + (dx ? s : 0)) * VMAP.GW + Math.floor(q.pos[0] + dx * i + (dy ? s : 0))])) return i - 1; return n; };
+    const [d, room0] = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(d => [d, ok(...d, 11)]).sort((x, y) => y[1] - x[1])[0]; if (room0 < 8) return say(`まっすぐ空いた所が${room0}マスしかありません。もっと広い道や広場で使ってください`, true);
+    const M = {};
+    for (const [k, plus, T] of [['w', '', [0.4, 0.8, 1.5]], ['r', '+B', [0.4, 0.8, room0 > 10 ? 1.4 : 1.1]]]) { const P = [];
+      for (const t of T) for (const s of [1, -1]) { const p0 = (await still()).pos, p = await play(`l(${d[0] * s * 100},${-d[1] * s * 100})${plus} ${t}`); if (p.e || !p0) return say(p.e || '地図が見えなくなりました', true); await sleep(t + 0.7); const p1 = (await still()).pos; if (!p1) return say('地図が見えなくなりました', true); P.push([t, ((p1[0] - p0[0]) * d[0] + (p1[1] - p0[1]) * d[1]) * s]); }
+      const f = BL.fit(P); if (!f || f.off > 0.7) return say({ ok: false, why: '何かに当たったのか、測った値がそろいませんでした', samples: P.map(x => x.map(cut)) }); M[k] = f; }
+    await eye.blind('model', M); return say({ ok: true, walk: M.w, run: M.r });
+  }
+  // go
+  const P = a.to ? B.places[a.to] : Array.isArray(a.at) ? a.at : null; if (!P) return say(a.to ? `「${a.to}」はまだ覚えていません` : '行き先を書いてください', true);
+  let pos = null; if (eyes) { const q = await still(); pos = q.pos; if (!pos) return say('地図が見えません', true); await eye.blind('atlas', await ask('atlas')); }
+  else if (a.from) { pos = B.exits[a.from] || B.places[a.from]; if (!pos) return say(`「${a.from}」はまだ覚えていません`, true); }
+  else if (fresh) pos = pose.pos;
+  if (!pos) return say('今いる場所が分かりません。人に聞いて、from に場所の名前を書いてください', true);
+  const id = `${a.to || P.join(',')}${a.enter ? 'に入る' : ''}`, near = Object.entries(B.routes).filter(([, x]) => x.to === id && Math.hypot(x.p0[0] - pos[0], x.p0[1] - pos[1]) < 0.7).sort((x, y) => y[1].ok - x[1].ok)[0];
+  let name = near?.[0], R = near?.[1];
+  if (!eyes && !(R?.ok >= BL.NEED)) return say({ ok: false, why: `画面が無いときに歩けるのは、見ながら${BL.NEED}回続けて合った道だけです`, ready: Object.entries(B.routes).filter(([, x]) => x.ok >= BL.NEED).map(([k]) => k), pos }, true);
+  if (!R) { const L = await eye.plan(pos, P); if (!L) return say('そこまでの道が見つかりません', true); const from = Object.entries(B.places).map(([n, q]) => [n, Math.hypot(q[0] - pos[0], q[1] - pos[1])]).sort((x, y) => x[1] - y[1])[0]; name = `${from && from[1] < 2 ? from[0] : pos.map(Math.round).join(',')}→${id}`; R = { to: id, p0: pos, legs: L, ok: 0, miss: 0, bias: [0, 0] }; }
+  const G = BL.program(R.legs, { ...BL.MODEL, ...B.model }, R.bias); if (G.sec > 42) return say('長すぎます。途中の場所に名前を付けて、2回に分けてください', true);
+  const n0 = (await room.ask({ do: 'felt', from: 1 << 29 }, key)).r?.n || 0, p = await play(G.text); if (p.e) return say(p.e, true);
+  const till = Date.now() + G.sec * 1000 + 350;
+  while (Date.now() < till) {
+    await sleep(Math.min(1.5, Math.max(0.05, (till - Date.now()) / 1000))); if (eyes) continue;
+    const f = await room.ask({ do: 'felt', from: n0 }, key), odd = (f.r?.rows || []).filter(x => x[2] > 60 && x[3] > 30);
+    if (odd.length || f.e) { await room.ask({ do: 'halt' }, key); await eye.blind('pose', {}); return say({ ok: false, why: f.e || '予想していない振動が来たので、止まりました。今どこにいるか、人に聞いてください', vib: odd.slice(0, 3) }); }
+  }
+  let err = null; if (eyes) { const q = await still(); if (!q.pos) return say({ ok: false, why: '地図が見えなくなりました', what: q.what }); err = [q.pos[0] - P[0], q.pos[1] - P[1]]; }
+  let good = !err || Math.hypot(...err) < 0.75, sure = false, door = null;
+  if (a.enter) {
+    const w0 = await waves(); await play('l(0,100) 0.7; wait 0.15; A 0.1');
+    if (eyes) { const x = await wait('読み込み|文の途中|文の終わり|選択肢', 4, 1); good = x.what === '読み込み'; if (good) await wait('shown', 15, 6); } else await sleep(9);
+    const w = w0.e ? w0 : await waves(w0.n), L = (w.L || []).filter(q => q.ms > 45), q = L.length ? L.reduce((x, y) => y.ms > x.ms ? y : x) : null;
+    if (eyes && good && q) await eye.blind('feel', { name: '扉に入る', f: q.f }); if (!eyes && q) { door = BL.guess(B.book, q.f); sure = door.name === '扉に入る'; }
+  }
+  if (!eyes) { await eye.blind('pose', a.enter ? { in: a.to || null } : { pos: P }); return say({ ok: true, sure, route: name, seconds: cut(G.sec), door, note: sure ? undefined : '練習どおりに動きました。画面では確かめていません' }); }
+  // 答え合わせ。いつも同じ向きにずれる分は、次から直す
+  R = { ...R, ok: good ? R.ok + 1 : 0, miss: good ? 0 : R.miss + 1, bias: R.bias.map((b, i) => cut(Math.max(-3, Math.min(3, b + err[i] * 0.6)))) };
+  await eye.blind('route', { name, r: R.miss >= 3 ? null : R }); await eye.blind('pose', a.enter && good ? { in: a.to || null } : { pos: [P[0] + err[0], P[1] + err[1]] });
+  return say({ ok: good, route: name, off: err.map(cut), streak: R.ok, ready: R.ok >= BL.NEED, legs: R.legs.length, seconds: cut(G.sec), note: R.miss >= 3 ? '3回続けて外れたので、次は道を選び直します' : undefined });
+}
+const SMART = ['tune', 'skill', 'feel', 'see', 'go', 'leave', 'talk', 'choose', 'island', 'places', 'rules', 'check'];
 
 async function rpc(m, room, eye, key) {
   const ok = result => ({ jsonrpc: '2.0', id: m.id, result }), bad = (code, message) => ({ jsonrpc: '2.0', id: m.id ?? null, error: { code, message } });
@@ -351,6 +433,24 @@ export class Room extends DurableObject {
     if (act) await this.ctx.storage.put('places', P);
     return P;
   }
+  // 画面が無いときのための記憶。地図、速さ、道、振動、今いる場所
+  awake() { return !!this.source(); }
+  async blind(act, x) {
+    const S = this.ctx.storage, get = async (k, d) => await S.get(k) || d, put = (k, v) => S.put(k, v);
+    if (act === 'get') return { model: await get('model', {}), routes: await get('routes', {}), book: await get('book', {}), skills: await get('skills', {}), exits: await get('exits', {}), pose: await get('pose', {}), wave: await get('wave', 0), places: await this.places() };
+    if (act === 'atlas') { if (typeof x?.grid === 'string' && x.grid.length === VMAP.GW * VMAP.GH) await put('atlas', { grid: x.grid, trod: (x.trod || []).slice(-6000), objs: x.objs || {}, signs: (x.signs || []).slice(0, 40) }); }
+    else if (act === 'pose') await put('pose', { pos: x.pos || null, in: x.in || null, at: Date.now() });
+    else if (act === 'left') { const q = await get('pose', {}), E = await get('exits', {}); if (q.in) { E[q.in] = x.map(v => Math.round(v * 100) / 100); await put('exits', E); } await put('pose', { pos: x, in: null, at: Date.now() }); }
+    else if (act === 'model') await put('model', x);
+    else if (act === 'wave') await put('wave', x);
+    else if (act === 'route') { const R = await get('routes', {}); if (x.r) R[x.name] = x.r; else delete R[x.name]; const K = Object.keys(R); if (K.length > 80) delete R[K.sort((a, b) => R[a].ok - R[b].ok)[0]]; await put('routes', R); }
+    else if (act === 'feel') { const B = await get('book', {}); B[x.name] = [...(B[x.name] || []), x.f].slice(-5); if (Object.keys(B).length > 24) return { e: '覚えすぎです' }; await put('book', B); }
+    else if (act === 'unfeel') { const B = await get('book', {}); delete B[x]; await put('book', B); return Object.keys(B); }
+    else if (act === 'skill') { const B = await get('skills', {}); if (!B[x.name] && Object.keys(B).length >= 40) return {}; B[x.name] = x; await put('skills', B); }
+    else if (act === 'unskill') { const B = await get('skills', {}); delete B[x]; await put('skills', B); return Object.keys(B); }
+    return {};
+  }
+  async plan(from, to) { const A = await this.ctx.storage.get('atlas'); return A ? BL.plan(A, from, to) : null; }
   async near(p) { const L = Object.entries(await this.places()).map(([n, q]) => [n, Math.round(Math.hypot(q[0] - p[0], q[1] - p[1]))]).sort((a, b) => a[1] - b[1])[0]; return L ? `${L[0]}から${L[1]}マス` : undefined; }
   eyeMessage(w, m, s) {
     if (m.t === 'ans') { if (s.src && Number.isInteger(m.n)) this.wait.get(`a${m.n}`)?.(m.r); return; }

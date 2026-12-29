@@ -381,6 +381,8 @@ class Main:
             return {"x": self.text(self.find(b["id"]))}
         elif k == "felt":
             return self.felt(b.get("from", 0))
+        elif k == "raw":
+            return self.raw(b.get("from", 0))
         elif k == "live":               # 専用の通信が使えないときの、予備の道
             self.live_in(b)
             return {"ok": True}
@@ -474,6 +476,13 @@ class Main:
         if not hasattr(jpad, "felt"):
             raise ApiError("新しい土台に更新すると使えます", 409)
         return {"n": jpad.state()[13], "rows": jpad.felt(num(n, 0, 1 << 30, "番号"))}
+
+    def raw(self, n):
+        """振動の波を、届いた形のまま。10バイトずつ [時刻の下16ビット, 左右4バイトずつ]"""
+        if not hasattr(jpad, "raw"):
+            raise ApiError("新しい土台に更新すると使えます", 409)
+        n, t, d = jpad.raw(num(n, 0, 1 << 30, "番号"))
+        return {"n": n, "t": t, "d": binascii.b2a_base64(d).decode().strip()}
 
     def tune(self):
         v = 0
@@ -617,6 +626,8 @@ class Main:
             return {"deleted": [m["n"] for m in L], "left": len(self.s["macros"])}
         elif k == "felt":
             return self.felt(b.get("from", 0))
+        elif k == "raw":
+            return self.raw(b.get("from", 0))
         else:
             raise ApiError("その操作はありません", 404)
         v = self.view()

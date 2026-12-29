@@ -14,7 +14,7 @@ PY = sys.executable
 # 名前: (命令, 環境変数)。同時に動かせるように、ポートは全部ちがう。apt のMicroPythonと、自分で作ったMicroPythonの両方で試すものは、名前を分ける
 TESTS = {
     "engine": ("gcc -w -O1 -fsanitize=address,undefined firmware/relay/test_engine.c -o /tmp/nt && /tmp/nt", {}),
-    "pages": (PY + " tools/make_ui.py && git diff --exit-code src/www && echo 'OK src/www は ui/ から作ったものと同じ'", {}),
+    "pages": (PY + " tools/make_ui.py && git diff --exit-code src/www && echo 'OK src/www は ui/ から作ったものと同じ' && python3 tools/make_relay.py --check && echo 'OK 中継所の道選びは、画面のページと同じ'", {}),
     "https": (PY + " tests/https.py", {}),
     "move": (PY + " tests/move.py", {"CUTS": "60"}),
     "run-main": (PY + " tests/run.py main", {}),

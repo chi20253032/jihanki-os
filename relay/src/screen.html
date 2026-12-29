@@ -114,7 +114,7 @@ const Q={
   if(q.text){let box=[0,0,1920,1080];if(o.sc.choice){r.choice=await read([o.sc.choice.box[0],o.sc.choice.box[1]-6,o.sc.choice.box[2],o.sc.choice.box[3]+12]);if(Array.isArray(r.choice)&&o.sc.choice.pick!=null){let b=null;for(const l of r.choice)if(!b||Math.abs(l.y-o.sc.choice.pick)<Math.abs(b.y-o.sc.choice.pick))b=l;r.pick=b&&b.text}}
    if(o.sc.talk)box=[380,690,1180,275];if(q.box)box=q.box;r.text=await read(box)}return r},
  /* 道を全部決めて、曲がり角の一覧で返す */
- async plan(q){const o=await look1(),N=NAV,t=Date.now(),W=VISION.GW;if(q.start){N.fails=0;N.hits=[];N.marks=N.marks.filter(m=>t-m[0]<600000)}N.to=q.to;
+ async plan(q){const o=await look1(),N=NAV,t=Date.now(),W=VISION.GW;if(q.start){N.fails=0;N.wiped=0;N.hits=[];N.marks=N.marks.filter(m=>t-m[0]<600000)}N.to=q.to;
   if(!o.p)return{lost:true,what:o.sc.what};let p=[o.p.x,o.p.y];const d=Math.hypot(N.to[0]-p[0],N.to[1]-p[1]);
   if(q.stuck&&N.prog){N.fails++;N.hits=N.hits.filter(h=>t-h[0]<25000);const hn=N.hits.filter(h=>Math.hypot(h[1]-p[0],h[2]-p[1])<5).length,[a,b]=N.prog.dir,ks=[[.95,0]];N.hits.push([t,...p]);for(let e=.8;e<=hn*2.2;e+=.8)ks.push([.95,e],[.95,-e]);
    for(const[k,s]of ks){const x=Math.floor(p[0]+a*k-b*s),y=Math.floor(p[1]+b*k+a*s),c=y*W+x;if(x<0||y<0||x>=W||y>=VISION.GH||Math.hypot(x+.5-N.to[0],y+.5-N.to[1])<1||N.trod[c]&&hn<1)continue;N.marks.push([t,c]);if(!s){N.objs[c]=(N.objs[c]||0)+1;S.set('objs',JSON.stringify(N.objs))}}     // 同じ所に2回当たったら、物があると覚える
@@ -122,7 +122,8 @@ const Q={
   const bad=new Uint8Array(W*VISION.GH);for(const m of N.marks)bad[m[1]]=1;for(const c in N.objs)if(N.objs[c]>1)bad[c]=1;
   const sg=N.signs.map(q=>[q.x,q.y]),R0=VISION.route(N.grid,bad,p,N.to,N.trod,sg);
   if(q.lead&&d>3){const L=[p[0]+q.lead[0],p[1]+q.lead[1]];if(R0.cost[Math.floor(L[1])*W+Math.floor(L[0])]<5)p=L}
-  bad[Math.floor(p[1])*W+Math.floor(p[0])]=0;const R=VISION.route(N.grid,bad,p,N.to,N.trod,sg);if(!R.ok&&R.left>2.5)return{fail:'そこまで歩いて行ける道が見つかりません',pos:p,d};
+  bad[Math.floor(p[1])*W+Math.floor(p[0])]=0;let R=VISION.route(N.grid,bad,p,N.to,N.trod,sg);if(!R.ok&&R.left>2.5&&bad.some(x=>x)&&!N.wiped){N.wiped=1;N.objs={};N.marks=[];bad.fill(0);R=VISION.route(N.grid,bad,p,N.to,N.trod,sg)}      // 当たった印に囲まれただけかもしれないので、消して1回だけ選び直す
+  if(!R.ok&&R.left>2.5)return{fail:'そこまで歩いて行ける道が見つかりません',pos:p,d};
   if(R.ok)R.path[R.path.length-1]=N.to;const G=VISION.legs(N.grid,R.cost,R.path,p),pts=G.pts;N.prog={pts,at:t,dir:pts[1]?[(pts[1][0]-pts[0][0])/(Math.hypot(pts[1][0]-pts[0][0],pts[1][1]-pts[0][1])||1),(pts[1][1]-pts[0][1])/(Math.hypot(pts[1][0]-pts[0][0],pts[1][1]-pts[0][1])||1)]:[0,0]};
   S.set('grid',N.grid);S.set('trod',JSON.stringify(Object.keys(N.trod).map(Number).slice(-6000)));
   return{pos:[o.p.x,o.p.y],d,v:N.v,legs:pts.slice(1).map((b,i)=>{const x=b[0]-pts[i][0],y=b[1]-pts[i][1],l=Math.hypot(x,y)||.01;return[+(x/l).toFixed(3),+(-y/l).toFixed(3),+l.toFixed(2),G.run[i]&&!o.sc.craft&&l>6?1:0]})}},
@@ -131,6 +132,7 @@ const Q={
   for(let i=0;i+1<P.length;i++){const a=P[i],b=P[i+1],l=Math.hypot(b[0]-a[0],b[1]-a[1])||.01,u=Math.max(0,Math.min(1,((p[0]-a[0])*(b[0]-a[0])+(p[1]-a[1])*(b[1]-a[1]))/l/l)),d=Math.hypot(p[0]-a[0]-(b[0]-a[0])*u,p[1]-a[1]-(b[1]-a[1])*u);if(d<off-.05){off=d;at=s+u*l;leg=i;corner=l*(1-u);N.prog.dir=[(b[0]-a[0])/l,(b[1]-a[1])/l]}s+=l}
   const h=N.hist.find(x=>t-x[0]<=900),mv=h?Math.hypot(p[0]-h[1],p[1]-h[2]):0,dt=h?(t-h[0])/1000:0;
   return{pos:p,d:Math.hypot(N.to[0]-p[0],N.to[1]-p[1]),off:+off.toFixed(2),s:+at.toFixed(2),leg,corner:+corner.toFixed(2),moved:+mv.toFixed(2),over:dt,dir:[N.prog.dir[0],-N.prog.dir[1]]}},
+ async atlas(){await look1();return{grid:NAV.grid,trod:Object.keys(NAV.trod).map(Number).slice(-6000),objs:NAV.objs,signs:NAV.signs.map(q=>({x:q.x,y:q.y,name:q.name}))}},
  async speed(q){const k=q.run?'r':'w';if(q.v>2&&q.v<9){NAV.v[k]=+(NAV.v[k]*.6+q.v*.4).toFixed(2);S.set('speed',JSON.stringify(NAV.v))}return NAV.v},
  async signs(){await look1();return{signs:NAV.signs.map(q=>[q.name||'？',q.x,q.y]),objs:Object.keys(NAV.objs).filter(c=>NAV.objs[c]>1).map(c=>[c%VISION.GW,c/VISION.GW|0])}},
  async wait(q){const t=Date.now(),max=Math.min(q.max||5,20)*1000;let n=0,o;for(;;){o=await look1();const ok=q.for==='shown'?o.sc.what!=='読み込み':q.for==='change'?false:q.for.split('|').includes(o.sc.what)||q.for.includes('文が止まる')&&(o.sc.what==='文の終わり'||o.sc.what==='選択肢'||o.map||o.sc.idle);n=ok?n+1:0;if(n>=(q.hold||2)||Date.now()-t>max)return{ok:n>=(q.hold||2),what:o.sc.what,ms:Date.now()-t,pos:o.p?[o.p.x,o.p.y]:null};await sleep(60)}},

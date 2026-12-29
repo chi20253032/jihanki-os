@@ -8,11 +8,16 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent; R = os.environ["RELAY"]; 
 def ok(x, n):
     global bad
     print("OK" if x else "NG", n, flush=True); bad += not x
-shutil.copy(ROOT / "tests/relay.mjs", R + "/relay2.mjs"); CMD = pathlib.Path(R) / "cmd.txt"; CMD.write_text("")
+shutil.copy(ROOT / "tests/relay.mjs", R + "/relay2.mjs"); CMD = pathlib.Path(R) / "cmd.txt"; CMD.write_text(""); VIB = pathlib.Path(R) / "vib.json"
 q = subprocess.Popen(["node", R + "/relay2.mjs", str(PORT)], stdout=subprocess.PIPE, text=True, env={**os.environ, "RELAY_SRC": str(ROOT / "relay/src/index.js")}); assert "READY" in q.stdout.readline()
+def vib(felt=(), raw=()): VIB.write_text(json.dumps({"felt": list(felt), "raw": base64.b64encode(b"".join(raw)).decode()}))
+def wave(t0, ms, hf, amp):                                             # 本物と同じ4バイトの形で、同じ強さの波を作る
+    q = bytes([hf << 2 & 255, amp * 2 | hf >> 6, 0x40, 0x40 + amp // 2]); z = bytes([0, 1, 0x40, 0x40])
+    return b"".join(bytes([t & 255, t >> 8 & 255]) + (q if t < t0 + ms else z) * 2 for t in range(t0, t0 + ms + 100, 15))
+vib()
 KEY = "cd" * 24; ID = base64.urlsafe_b64encode(hashlib.sha256((KEY + ":screen").encode()).digest()).decode()[:24]
-(pathlib.Path(R) / "pico2.mjs").write_text('''import W from 'ws';import{appendFileSync}from'fs';const w=new W('ws://127.0.0.1:%d/pico/%s',{headers:{'x-nonce':'0'.repeat(32)}});w.on('open',()=>console.log('UP'));
-w.on('message',m=>{if(m=='pong')return;const[,n,...b]=String(m).split(' ');const c=JSON.parse(b.join(' '));if(c.do==='play')appendFileSync('%s',JSON.stringify(c.text)+'\\n');w.send(JSON.stringify({n:+n,r:{running:null,note:'',link:'つながっています'}}))});''' % (PORT, hashlib.sha256(KEY.encode()).hexdigest(), CMD))
+(pathlib.Path(R) / "pico2.mjs").write_text('''import W from 'ws';import{appendFileSync,readFileSync}from'fs';const w=new W('ws://127.0.0.1:%d/pico/%s',{headers:{'x-nonce':'0'.repeat(32)}});w.on('open',()=>console.log('UP'));
+w.on('message',m=>{if(m=='pong')return;const[,n,...b]=String(m).split(' ');const c=JSON.parse(b.join(' '));if(c.do==='play')appendFileSync('%s',JSON.stringify(c.text)+'\\n');const v=JSON.parse(readFileSync('%s','utf8'));w.send(JSON.stringify({n:+n,r:c.do==='try'?{steps:'',seconds:1.6}:c.do==='felt'?{n:9,rows:v.felt}:c.do==='raw'?{n:9,t:0,d:v.raw}:{running:null,note:'',link:'つながっています'}}))});''' % (PORT, hashlib.sha256(KEY.encode()).hexdigest(), CMD, VIB))
 # にせの島：横128×縦104マス。水の川に橋が1つ、家、地図に無い見えない箱が1つ
 GAME = r'''
 (()=>{const C=document.createElement('canvas');C.width=1920;C.height=1080;const g=C.getContext('2d');const CX=1586.5,CY=797.75,K=3.003;
@@ -29,7 +34,7 @@ G.run=t=>{const L=[];let keep='';for(const s of t.split(/[\n;]/).map(x=>x.trim()
 const key=k=>{if(k==='A'&&G.mode==='map'&&Math.abs(G.x-100)<1.2&&G.y<56.2&&G.y>54.9)go('black',900,'room');else if(k==='B'&&G.mode==='talk'){G.said++;if(G.said>=G.talk.length){G.mode='pick'}}else if(G.mode==='pick'){if(k==='DOWN')G.pick=Math.min(1,G.pick+1);if(k==='UP')G.pick=Math.max(0,G.pick-1);if(k==='A'){G.chose=G.opts[G.pick];go('black',400,'map')}}};
 const go=(m,ms,n)=>{G.mode=m;setTimeout(()=>{G.mode=n;if(n==='room')G.in=1},ms)};
 setInterval(()=>{const n=performance.now();let dt=Math.min(.1,(n-G.t)/1000);G.t=n;let sx=0,sy=0;if(G.q.length){const c=G.q[0];if(c[3]&&!c[4]){c[4]=1;key(c[3])}sx=c[0];sy=c[1];c[2]-=dt;if(c[2]<=0)G.q.shift()}
- if(G.mode==='room'&&sy<-.5&&G.in){G.in=0;G.x=100;G.y=56.5;go('black',700,'map')}
+ if(G.mode==='room'&&sy<-.5&&G.in){G.in=0;G.x=100;G.y=56.5;go('black',2000,'map')}
  const k=Math.min(1,dt*4);G.vx+=(sx*3.7-G.vx)*k;G.vy+=(-sy*3.7-G.vy)*k;if(G.mode==='map'){const x=G.x+G.vx*dt,y=G.y+G.vy*dt;if(!solid(x+Math.sign(G.vx)*.3,G.y))G.x=x;if(!solid(G.x,y+Math.sign(G.vy)*.3))G.y=y}draw()},16);
 const st=C.captureStream(30);draw();navigator.mediaDevices.enumerateDevices=async()=>[{kind:'videoinput',deviceId:'x',groupId:'g',label:'USB Capture HDMI'}];navigator.mediaDevices.getUserMedia=async c=>{if(c.audio)throw new Error('no');return new MediaStream(st.getVideoTracks().map(t=>t.clone()))};
 setInterval(async()=>{try{for(const l of(await(await fetch('/fakecmd')).text()).split('\n'))if(l)setTimeout(()=>G.run(JSON.parse(l)),G.late)}catch{}},30)})();
@@ -45,7 +50,7 @@ try:
         br = p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"]); c = br.new_context(viewport={"width": 1000, "height": 640}); a = c.new_page(); er = []; a.on("pageerror", lambda e: er.append(str(e)))
         a.add_init_script(GAME); a.route("**/fakecmd", cmds); a.route("**/ocr/ocr.js", lambda r: r.fulfill(body=OCRJS, content_type="text/javascript"))
         a.goto(B + "/screen#" + ID); a.evaluate("()=>{role='src';S.set('role','src');start()}"); [a.wait_for_timeout(300) for _ in range(60) if not a.evaluate("!!vt&&document.querySelector('#s1').textContent.includes('見えます')")]
-        def call(name, **x):
+        def call(name, /, **x):
             r = a.evaluate("async([k,n,x])=>(await(await fetch('/mcp/'+k,{method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:n,arguments:x}})})).json()).result", [KEY, name, x]); t = r["content"][0]["text"]
             try: return json.loads(t)
             except ValueError: return t
@@ -62,9 +67,27 @@ try:
         a.evaluate("G.mode='talk'"); a.wait_for_timeout(200); s = call("see"); ok(s["what"] == "文の終わり" and s["pos"] is None, "会話の画面だと分かる")
         s = call("talk"); print("  ", s); ok(s["said"][:2] == ["しずえ：こんばんは", "きょうは　なにを　しますか？"] and s["choice"] == ["はなす", "さようなら"] and s["pick"] == "はなす" and G("chose") is None, "会話を読んで進め、選ぶ所で止まる")
         s = call("choose", text="おかね"); ok(not s["ok"] and G("chose") is None, "無い選択肢は押さない"); s = call("choose", text="さようなら"); a.wait_for_timeout(700); ok(s["ok"] and G("chose") == "さようなら", "選んだものだけを押す")
-        a.wait_for_timeout(400); a.evaluate("G.mode='map';G.x=69;G.y=40.5;G.box=[73,30,3,14]"); a.wait_for_timeout(500); t = time.time(); s = call("go", at=[78, 40.5]); t1 = time.time() - t; call("go", at=[69, 40.5]); t = time.time(); s2 = call("go", at=[78, 40.5]); t2 = time.time() - t; print("   壁を回る 1回目%.1f秒 2回目%.1f秒" % (t1, t2)); ok(s["ok"] and s2["ok"] and t2 <= t1 + .5, "知らない壁を回り、2回目は覚えた道で行く"); a.evaluate("G.box=[0,0,0,0]")
+        a.wait_for_timeout(400); a.evaluate("G.mode='map';G.x=69;G.y=40.5;G.box=[73,30,3,14]"); a.wait_for_timeout(500); t = time.time(); s = call("go", at=[78, 40.5]); t1 = time.time() - t; call("go", at=[69, 40.5]); t = time.time(); s2 = call("go", at=[78, 40.5]); t2 = time.time() - t; print("  ", s, s2, G("x"), G("y")); print("   壁を回る 1回目%.1f秒 2回目%.1f秒" % (t1, t2)); ok(s["ok"] and s2["ok"] and t2 <= t1 + .5, "知らない壁を回り、2回目は覚えた道で行く"); a.evaluate("G.box=[0,0,0,0]")
         a.evaluate("G.x=50;G.y=40"); a.wait_for_timeout(300); s = call("check", box=[78, 58, 87, 65]); ok(s["count"].get("=", 0) >= 18 and len(s["rows"]) == 8 and "60×60" in call("check", box=[0, 0, 99, 99]), "地図の一部を、1マスずつ確かめられる")
         s = call("rules"); ok("島クリエイター" in s["topics"] and "崖" in json.dumps(call("rules", topic="島クリエイター"), ensure_ascii=False), "決まりのメモを引ける")
+        # 見えるときに練習して、画面なしで同じ道を歩く
+        def eyes(on): a.evaluate("async on=>{if(on){role='src';start()}else{endSrc();role='view';tellSrc()}}", on); a.wait_for_timeout(1500); [a.wait_for_timeout(300) for _ in range(40) if on and not a.evaluate("!!vt&&document.querySelector('#s1').textContent.includes('見えます')")]
+        put = lambda x, y: (a.evaluate("([x,y])=>{G.q=[];G.vx=G.vy=0;G.x=x;G.y=y;G.box=[0,0,0,0]}", [x, y]), a.wait_for_timeout(500))
+        put(40, 45); s = call("tune"); print("  ", s); ok(s["ok"] and abs(s["walk"]["v"] - 3.7) < .3 and abs(s["run"]["v"] - 5.25) < .5, "歩く速さと、すべる分を測る")
+        call("places", save="広場", at=[50, 44]); vib((), [wave(500, 300, 60, 50)])
+        for k in range(6):
+            put(50, 44); s = call("go", to="家", enter=True, blind=True); print("  ", s); call("leave")
+            if s.get("ready"): break
+        ok(s["ok"] and s["ready"] and s["streak"] == 3 and s["route"] == "広場→家に入る", "見ながら3回続けて合うと、画面なしでも使える道になる")
+        for k in range(3): s1 = call("skill", name="待つ", text="wait 0.2", expect="歩ける", run=True) if not k else call("skill", name="待つ", run=True)
+        ok(s1["ok"] and s1["streak"] == 3, "決まった操作も、続けて合った回数を数える")
+        vib((), [wave(500, 700, 90, 90)]); s = call("feel", save="掘る"); vib((), [wave(65300, 300, 60, 50), wave(900, 700, 90, 90), wave(3000, 500, 20, 20)]); s = call("feel"); print("  ", s); ok([w["name"] for w in s["waves"]] == ["扉に入る", "掘る", None], "振動の波の形で見分け、知らないものは知らないと答える")
+        eyes(False); put(50, 44); s = call("see"); ok(s["blind"] and s["routes"] == ["広場→家に入る"], "画面が無いときは、覚えている場所だと断って答える")
+        vib((), [wave(500, 300, 60, 50)]); s = call("go", to="家", enter=True); ok(not s["ok"], "どこにいるか分からなければ、歩かない"); s = call("go", at=[60, 60], **{"from": "広場"}); ok(not s["ok"] and "練習" in s["why"] or "3回" in s["why"], "練習していない道は、画面なしでは歩かない")
+        t = time.time(); s = call("go", to="家", enter=True, **{"from": "広場"}); print("   画面なし %.1f秒" % (time.time() - t), s, G("mode")); ok(s["ok"] and s["sure"] and G("mode") == "room", "画面なしで、橋を渡って家に入り、振動で入れたと分かる")
+        s = call("leave"); a.wait_for_timeout(500); print("  ", s, G("x"), G("y")); ok(s["ok"] and G("mode") == "map" and abs(s["pos"][0] - G("x")) < 1 and abs(s["pos"][1] - G("y")) < 1, "外に出ると、場所を数え直せる")
+        ok(call("skill", name="待つ", run=True)["ok"] and "画面" in str(call("talk")), "覚えた操作は動き、読む必要があるものは動かない")
+        put(50, 44); vib([[8, 100, 300, 90, 60, 60]]); t = time.time(); s = call("go", to="家", **{"from": "広場"}); ok(not s["ok"], "入る練習だけの道を、別の用事に使わない"); s = call("go", to="家", enter=True, **{"from": "広場"}); ok(not s["ok"] and "振動" in s["why"] and call("see")["pos"] is None, "予想していない振動が来たら、止まって聞く"); vib(); eyes(True)
         a.wait_for_timeout(500); a.evaluate("G.mode='black'"); a.wait_for_timeout(300); s = call("go", at=[60, 60]); ok(not s["ok"] and "地図" in s["why"], "地図が見えないときは、歩かずに止まる")
         ok(not er, "画面のエラーなし"); er and print(er); br.close()
 finally:

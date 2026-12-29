@@ -115,6 +115,8 @@ int main(void) {
         pad_play(&g, n, 36, 1, 6000); for (k = 6000; k < 6400 && g.run; k += 5) { g.alive_until = k + 4000; pad_tick(&g, k); if (k > 6060 && k < 6120 && k % 15 == 0) pad_rumble(&g, big, k); } ok(g.why == WHY_DONE && g.feels == 1 && g.feel[0].lv == 60, "振動が来れば進む。続いた振動は1つに数える");
         uint8_t a4[18]; memcpy(a4, n + 9, 18); a4[11] = 4; pad_play(&g, a4, 18, 1, 7000); for (k = 7000; k < 7300 && g.run; k += 5) { g.alive_until = k + 4000; if (k == 7050 || k == 7065 || k == 7080 || k == 7095) pad_rumble(&g, big, k); pad_tick(&g, k); } ok(g.why == WHY_FELT, "来てはいけない振動で止まる");
         g.feels = 0xffffffffu - 10; for (int z = 0; z < 60; z++) pad_rumble(&g, big, 9000 + z * 100); ok(g.feels == 49, "振動の数が一周しても壊れない");
+        static pad_raw_t rw; g = (pad_t){ 0 }; g.raw = &rw; for (k = 0; k < 90; k += 15) pad_rumble(&g, no, k); ok(!rw.n, "静かな間は、波を残さない"); for (; k < 1200; k += 15) pad_rumble(&g, k < 600 ? big : k < 900 ? n + 1 : no, k);
+        ok(rw.n >= 5 && rw.n <= 10 && !memcmp(rw.d[0] + 2, big, 8) && rw.d[0][0] == 90 && !memcmp(rw.d[(rw.n - 1)] + 2, no, 8), "振動の波が、届いた形と時刻のまま残る"); rw.n = 0xffffffffu; pad_rumble(&g, big, 9999); ok(rw.n > PAD_RAWS, "波の数が一周しても壊れない");
         const uint8_t o[] = { 50,0,8,0,0,0,0,0,0, 50,0,0,0,0,0,0,0,0 }; g = (pad_t){ 0 }; g.track = true; pad_allow(&g, true, 0); pad_play(&g, o, 18, 1, 0); len = 0; for (k = 0; k < 900 && g.run; k += 5) { g.alive_until = k + 4000; pad_tick(&g, k); if (g.out.btn) len++; if (k >= 400) g.sent += k % 15 == 0; }
         ok(len >= 80 && len <= 87 && g.why == WHY_DONE, "電波が0.4秒止まっても、Aは抜けずに送ってから進む");
         g.sent = 0; pad_play(&g, o, 18, 1, 0); for (k = 0; k < 5000 && g.run; k += 5) { g.alive_until = k + 4000; pad_tick(&g, k); } ok(!g.run && k < 2300, "送れないままでも、止まったきりにはならない");

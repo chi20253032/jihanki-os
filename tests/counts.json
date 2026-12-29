@@ -7,13 +7,13 @@
  "mem-custom": 7,
  "move": 6,
  "new4": 34,
- "pad": 43,
+ "pad": 46,
  "pages": 1,
  "run-deep": 53,
  "run-main": 144,
  "run-update": 33,
  "screen": 25,
- "seven-custom": 95,
+ "seven-custom": 96,
  "six": 42,
  "six-custom": 42,
  "ui-1a": 3,
@@ -29,5 +29,5 @@
  "ui-3h": 2,
  "ui-3i": 2,
  "ui-4": 2,
- "walk": 20
+ "walk": 32
 }

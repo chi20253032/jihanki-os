@@ -2,6 +2,7 @@
 // 5ミリ秒ごとの割り込みで動くので、画面や保存で忙しくても、入力の長さは変わらない
 #include "py/runtime.h"
 #include "py/mphal.h"
+#include "py/mperrno.h"
 #ifdef JPAD_HOST                 // パソコンでOSを試すとき。無線の代わりに、つながったことにするだけの相手を置く
 #include "pad_host.h"
 #else
@@ -48,10 +49,12 @@ static void on_beat(soft_timer_entry_t *e) {
 
 #endif
 
+static pad_raw_t waves;           // 振動の波
+
 MP_REGISTER_ROOT_POINTER(mp_obj_t jpad_prog);
 
 static mp_obj_t jp_begin(void) {                // 電源を入れてから1回。soft resetのあとも呼び直せる
-    LOCK; if (!beating) { memset(&pad, 0, sizeof pad); beating = true; } pad_halt(&pad, WHY_NONE); FREE;
+    LOCK; if (!beating) { memset(&pad, 0, sizeof pad); pad.raw = &waves; beating = true; } pad_halt(&pad, WHY_NONE); FREE;
     MP_STATE_PORT(jpad_prog) = mp_const_none;
     soft_timer_static_init(&beat, SOFT_TIMER_MODE_PERIODIC, 5, on_beat);
     soft_timer_reinsert(&beat, 5);
@@ -154,6 +157,16 @@ static mp_obj_t jp_felt(mp_obj_t from) {     // felt(n): n番目より後の振�
     return l;
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(jp_felt_obj, jp_felt);
+static mp_obj_t jp_raw(mp_obj_t from) {      // raw(n): n番目より後の振動の波。(いくつ目まで, いまの時刻の下16ビット, 10バイトずつ[時刻2, 届いた8])
+    uint32_t n = mp_obj_get_int(from); LOCK; uint32_t e = waves.n, t = pad_ms(); FREE;
+    if (n > e || e - n > PAD_RAWS) n = e > PAD_RAWS ? e - PAD_RAWS : 0;
+    vstr_t v; vstr_init_len(&v, (e - n) * 10);
+    LOCK; if (waves.n - n > PAD_RAWS) { FREE; vstr_clear(&v); mp_raise_OSError(MP_EAGAIN); }
+    for (uint32_t k = n; k < e; k++) memcpy(v.buf + (k - n) * 10, waves.d[k % PAD_RAWS], 10);
+    FREE; mp_obj_t o[3] = { mp_obj_new_int_from_uint(e), MP_OBJ_NEW_SMALL_INT(t & 0xffff), mp_obj_new_bytes_from_vstr(&v) };
+    return mp_obj_new_tuple(3, o);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(jp_raw_obj, jp_raw);
 static mp_obj_t jp_color(mp_obj_t c) {       // color(本体・ボタン・左・右の色を12バイトで)。次につないだときに、Switchが読む
     mp_buffer_info_t b; mp_get_buffer_raise(c, &b, MP_BUFFER_READ); if (b.len != 12) mp_raise_ValueError(NULL);
     LOCK; memcpy(pad.col, b.buf, 12); pad.colored = true; FREE; return mp_const_none;
@@ -161,7 +174,7 @@ static mp_obj_t jp_color(mp_obj_t c) {       // color(本体・ボタン・左�
 static MP_DEFINE_CONST_FUN_OBJ_1(jp_color_obj, jp_color);
 
 #define F(n) { MP_ROM_QSTR(MP_QSTR_##n), MP_ROM_PTR(&jp_##n##_obj) }
-static const mp_rom_map_elem_t tbl[] = { { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_jpad) }, F(begin), F(bt), F(link), F(key), F(allow), F(stop), F(reset), F(feed), F(halt), F(live), F(turbo), F(play), F(state), F(felt), F(color) };
+static const mp_rom_map_elem_t tbl[] = { { MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_jpad) }, F(begin), F(bt), F(link), F(key), F(allow), F(stop), F(reset), F(feed), F(halt), F(live), F(turbo), F(play), F(state), F(felt), F(raw), F(color) };
 static MP_DEFINE_CONST_DICT(globals, tbl);
 const mp_obj_module_t mp_module_jpad = { .base = { &mp_type_module }, .globals = (mp_obj_dict_t *)&globals };
 MP_REGISTER_MODULE(MP_QSTR_jpad, mp_module_jpad);

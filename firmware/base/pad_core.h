@@ -12,10 +12,12 @@ enum { WHY_NONE = 0, WHY_LOST = 1, WHY_HUNG = 2, WHY_LINK = 3, WHY_DONE = 4, WHY
 enum { OP_REPEAT = 1, OP_END = 2, OP_NEED = 3, OP_AVOID = 4 };
 #define PAD_NEST 4
 #define PAD_FEELS 48            // 覚えておく振動の数
+#define PAD_RAWS 384            // 振動の波を、届いた形のまま覚えておく数
 #define PAD_MAX_HOLD 60000      // 同じ手順を続けてよい上限（ミリ秒）
 
 typedef struct { uint32_t btn; int8_t s[4]; } pad_in_t;
 typedef struct { uint32_t t; uint16_t ms; uint8_t lv, hf, lf; } pad_feel_t;     // 始まり、長さ、強さ(0〜100)、高い音と低い音の番号
+typedef struct { uint8_t d[PAD_RAWS][10]; uint32_t n, at; } pad_raw_t;             // 時刻（下16ビット）と、届いた8バイト
 typedef struct {
     uint8_t mode, why;
     pad_in_t live, out;
@@ -30,6 +32,7 @@ typedef struct {
     struct { uint32_t i, left; } st[PAD_NEST]; uint8_t sp; bool fresh, held, track; uint32_t sent0, was;
     // Switchから来た振動
     pad_feel_t feel[PAD_FEELS]; uint32_t feels, feel_at, mark;
+    pad_raw_t *raw;
     uint8_t col[12]; bool colored;
 } pad_t;
 
@@ -71,8 +74,16 @@ static inline uint8_t pad_level(const uint8_t *q, uint8_t *hf, uint8_t *lf) {
     *hf = q[0] >> 2 | (q[1] & 1) << 6; *lf = q[2] & 127;
     int v = h > l ? h : l; return v > 100 ? 100 : v;
 }
+static inline void pad_raw(pad_raw_t *r, const uint8_t *q, uint32_t now, bool on) {       // 変わったときと、鳴り続けている間は0.1秒ごとに残す
+    const uint8_t *o = r->d[(r->n - 1) % PAD_RAWS] + 2; bool same = r->n && !memcmp(o, q, 8);
+    if (!r->n && !on) return;
+    if (same && (!on || now - r->at < 100)) return;
+    uint8_t *d = r->d[r->n % PAD_RAWS]; d[0] = now; d[1] = now >> 8; memcpy(d + 2, q, 8); r->n++; r->at = now;
+    if (!r->n) r->n = PAD_RAWS * 2;                  // 数が一周しても、0（まだ無い）にはしない
+}
 static inline void pad_rumble(pad_t *p, const uint8_t *q, uint32_t now) {
     uint8_t h[2], l[2], a = pad_level(q, h, l), b = pad_level(q + 4, h + 1, l + 1); int k = b > a; uint8_t v = k ? b : a;
+    if (p->raw) pad_raw(p->raw, q, now, v);
     if (!v) return;
     pad_feel_t *f = &p->feel[(p->feels - 1) % PAD_FEELS];
     if (!p->feels || now - p->feel_at > 60 || now - f->t > 60000) { f = &p->feel[p->feels++ % PAD_FEELS]; f->t = now; f->lv = 0; }

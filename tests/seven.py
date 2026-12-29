@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """7.0のOS側（コントローラー、緊急停止、マクロ、中継所）を試す。
 MICROPYTHON=firmware/unix を入れたMicroPython が要る。RELAY=miniflareの入ったフォルダ とすると、本物の中継所とつなぐ"""
-import http.server, json, os, pathlib, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import base64, http.server, json, os, pathlib, shutil, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 import run
 from run import call, ok, release
 run.PORT = PORT = 8440
@@ -92,7 +92,7 @@ ws_test()
 P("macro", n="い", x="B 0.3"); P("macro", n="う", x="X 0.3"); I_ = {m["n"]: m["id"] for m in V()["macros"]}; r = P("run", ids=[I_["い"], I_["う"], I_["い"]]); ok(r["run"]["n"] == "い" and r["next"] == ["う", "い"], "続けて動かす"); ok(until(lambda: sum("い が終わりました" in h["m"] for h in V()["hist"]) == 2) and any("う が終わりました" in h["m"] for h in V()["hist"]) and V()["run"] is None, "順番どおり、最後まで進む")
 P("macro", n="長い", x="wait 0.1\nrepeat 50\nA 0.1\nwait 9\nend"); lid = V()["macros"][-1]["id"]; P("run", ids=[lid, I_["う"]]); time.sleep(.6); r = P("halt"); ok("4行目" in r["note"] and "1個は動かしていません" in r["note"] and r["next"] == [], "止めたら、何行目かと、残りが分かる"); time.sleep(1.3); ok(V()["run"] is None, "残りは、勝手に動き出さない")
 P("macro", n="ゆれ", x="A 0.1\nwait 0.6\nneed 30 0.1\nB 1"); g = V()["macros"][-1]["id"]; P("run", ids=[g, I_["う"]]); ok(until(lambda: "3行目" in V()["note"], 4) and any("来るはずの振動" in h["m"] for h in V()["hist"]) and V()["m"] == 1 and V()["next"] == [], "来るはずの振動が来なければ止まり、続きも動かさない")
-P("run", id=g); time.sleep(.25); (d / "RUMBLE").write_text(""); ok(until(lambda: "B" in V()["b"], 3), "振動が来れば進む"); f = P("felt"); ok(f["n"] == 1 and f["rows"][0][3] == 60 and P("felt", **{"from": 1})["rows"] == [], "来た振動を見られる"); P("halt")
+P("run", id=g); time.sleep(.25); (d / "RUMBLE").write_text(""); ok(until(lambda: "B" in V()["b"], 3), "振動が来れば進む"); w = P("raw"); ok(w["n"] >= 1 and len(base64.b64decode(w["d"])) == w["n"] * 10 and base64.b64decode(w["d"])[2:4] == b"\0\x79" and P("raw", **{"from": w["n"]})["d"] == "", "振動の波を、届いた形のまま読める"); f = P("felt"); ok(f["n"] == 1 and f["rows"][0][3] == 60 and P("felt", **{"from": 1})["rows"] == [], "来た振動を見られる"); P("halt")
 ok(P("macro", n="z", x="repeat 1000\nA 0.1\nwait 0.1\nend")["macros"][-1]["ms"] == 250000, "くり返しは、何回でも場所を取らない")
 ok(P("set", look={"t": "retro", "c": ["#112233"] * 4, "size": 110, "pos": {"ls": [3, -4], "bad": [1, 1]}, "sw": True})["look"]["pos"] == {"ls": [3, -4]} and P("set", look={"t": "x", "c": ["red"] * 4, "size": 100, "sw": True})["_s"] == 400, "見た目を覚える")
 P("macro_del", ids=[m["id"] for m in V()["macros"] if m["n"] != "歩く"])
@@ -118,7 +118,7 @@ if R:
             x = urllib.request.urlopen(urllib.request.Request(u or url, json.dumps({"jsonrpc": "2.0", "method": method, **({"id": i} if i else {}), "params": params or {}}).encode(), {"Content-Type": "application/json"}), timeout=30); b = x.read(); return json.loads(b) if b else x.status
         except urllib.error.HTTPError as e: return e.code
     def T(tool_, u=None, **a): r = rpc("tools/call", {"name": tool_, "arguments": a}, u)["result"]; x = r["content"][0]["text"]; return x if r["isError"] else json.loads(x)
-    ok(rpc("initialize", {"protocolVersion": "2025-06-18"})["result"]["protocolVersion"] == "2025-06-18" and rpc("notifications/initialized", i=None) == 202 and rpc("zz")["error"]["code"] == -32601, "MCPのあいさつ"); L = [x["name"] for x in rpc("tools/list")["result"]["tools"]]; ok(len(L) == 25 and not [x for x in L if "release" in x or "allow" in x or "buy" in x], "道具は25個。解除や、商品を出すことは無い")
+    ok(rpc("initialize", {"protocolVersion": "2025-06-18"})["result"]["protocolVersion"] == "2025-06-18" and rpc("notifications/initialized", i=None) == 202 and rpc("zz")["error"]["code"] == -32601, "MCPのあいさつ"); L = [x["name"] for x in rpc("tools/list")["result"]["tools"]]; ok(len(L) == 28 and not [x for x in L if "release" in x or "allow" in x or "buy" in x], "道具は28個。解除や、商品を出すことは無い")
     ok(T("state")["mode"] == "操作できます", "様子が見える"); ok(T("press", keys="A", sec=1)["running"]["n"] == "A" and "A" in V()["b"] and any(h["w"] == "Claude" for h in V()["hist"]), "許可を押さなくても動き、だれが動かしたか残る"); until(lambda: V()["run"] is None)
     ok("ボタンはありません" in T("try_macro", text="Q 1") and T("save_macro", name="跳ぶ", text="B 0.1", times=2)["saved"] == "跳ぶ" and "跳ぶ" in [m["name"] for m in T("list_macros")["macros"]] and T("run_macro", name="跳ぶ")["running"]["loops"] == 2, "確かめて、保存して、動かす"); ok("B 0.1" in T("read_macro", name="跳ぶ")["text"] and T("run_macros", names=["跳ぶ", "歩く"])["next"] == ["歩く"], "中身を読む、続けて動かす"); T("halt"); ok(T("vibrations")["n"] >= 1 and T("delete_macros", names=["跳ぶ"])["deleted"] == ["跳ぶ"], "振動を見る、消す"); T("play", text="repeat 100; A 0.1; end"); ok("マクロが動いています" in T("update"), "マクロの途中は、更新を断る"); ok(T("halt")["running"] is None or until(lambda: V()["run"] is None), "やめさせる")
     bad = url[:-1] + ("0" if url[-1] != "0" else "1"); ok("つながっていません" in T("state", bad) and rpc("ping", u=url[:-3]) == 404, "合言葉がちがえば、とどかない")
