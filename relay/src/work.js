@@ -119,7 +119,8 @@ export function strips(bad, box, max = 22) {          // 直すマスを、ま�
   wide ? go(x0, x1, y0, y1, (a, b) => [a, b]) : go(y0, y1, x0, x1, (a, b) => [b, a]);
   return out;
 }
-const stands = s => { const e = s.d.map((v, i) => s.at[i] + v * (s.n - 1)), L = [[s.at.map((v, i) => v - s.d[i] + .5), s.d], [e.map((v, i) => v + s.d[i] + .5), s.d.map(v => -v)]]; if (s.n === 1) for (const k of [1, -1]) L.push([[s.at[0] + .5 - s.d[1] * k, s.at[1] + .5 - s.d[0] * k], [s.d[1] * k, s.d[0] * k]]); return L; };
+const OFF = 0.2;          // 本物の島では、マスのまん中が横に0.2ずれている
+const stands = s => { const e = s.d.map((v, i) => s.at[i] + v * (s.n - 1)), L = [[s.at.map((v, i) => v - s.d[i] + .5), s.d], [e.map((v, i) => v + s.d[i] + .5), s.d.map(v => -v)]]; if (s.n === 1) for (const k of [1, -1]) L.push([[s.at[0] + .5 - s.d[1] * k, s.at[1] + .5 - s.d[0] * k], [s.d[1] * k, s.d[0] * k]]); return L.map(([p, d]) => [[p[0] + OFF, p[1]], d]); };
 export async function pave(C, a) {
   const { ask, play, stop, eye, end } = C, B = [Math.min(a.from[0], a.to[0]), Math.min(a.from[1], a.to[1]), Math.max(a.from[0], a.to[0]), Math.max(a.from[1], a.to[1])].map(Math.floor);
   if (B[2] - B[0] > 47 || B[3] - B[1] > 47 || (B[2] - B[0] + 1) * (B[3] - B[1] + 1) > 400 || B[0] < 1 || B[1] < 1 || B[2] > 126 || B[3] > 102) return { ok: false, why: '1回に400マス、長さ48マスまでにしてください' };
@@ -133,7 +134,7 @@ export async function pave(C, a) {
       if (!r.craft) return { ok: false, why: '島クリエイターの工事中ではありません。工事を始めて、敷く種類を選んでから呼んでください' };
       const xm = (B[0] + B[2]) / 2, L = [[xm, B[1] - 3], [B[2] + 9, B[3]], [B[0] - 8, B[3]]].filter(p => r.L.some(c => c[2] === '?')).sort((p, q) => hyp(p[0] - r.pos[0], p[1] - r.pos[1]) - hyp(q[0] - r.pos[0], q[1] - r.pos[1]));
       for (const p of L) { if (!r.L.some(c => c[2] === '?')) break; const w = await walk(C, p, { near: 1.2, calm: true }); if (w.more) return more(); await sleep(0.3); r = await read(); if (r.e) return { ok: false, why: r.e }; }
-      const hid = r.L.filter(c => c[2] === '?').length, rock = r.L.filter(c => 'h~*^|o='.includes(c[2])).map(c => c.slice(0, 2)), bad = r.L.filter(c => c[2] !== '?' && !'h~*^|o='.includes(c[2]) && (c[2] === ':') === !!a.erase).map(c => c.slice(0, 2));
+      const hid = r.L.filter(c => c[2] === '?').length, rock = r.L.filter(c => 'h~*|o='.includes(c[2])).map(c => c.slice(0, 2)), bad = r.L.filter(c => c[2] !== '?' && !'h~*|o='.includes(c[2]) && (c[2] === ':') === !!a.erase).map(c => c.slice(0, 2));
       const ring = async () => { const q = await ask('part', { box: [B[0] - 1, B[1] - 1, B[2] + 1, B[3] + 1] }), L = []; (q.rows || []).forEach((l, j) => [...l].forEach((c, i) => { if (c === ':' && (!i || !j || i > B[2] - B[0] + 1 || j > B[3] - B[1] + 1)) L.push([B[0] - 1 + i, B[1] - 1 + j]); })); return L; };
       if (!s.round) { s.first = bad.length; s.ring = (await ring()).map(String); }
       if (!bad.length) { const over = (await ring()).filter(c => !s.ring.includes(String(c))); await eye.blind('job', { k: 'pave', v: null }); return { ok: !hid, over: over.length ? over : undefined, cells: all, worked: s.first, checks: s.round + 1, hidden: hid || undefined, blocked: rock.length ? rock.slice(0, 20) : undefined, seconds: Math.round((Date.now() - s.t0) / 1000) }; }
