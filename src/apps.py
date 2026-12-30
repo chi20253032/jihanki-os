@@ -58,6 +58,13 @@ class Apps:
         a.k.on_fail = self.task_failed
         self.hung = self._hung(hung)
         off = a.d["settings"].get("apps_off") or []
+        # 大きいpadを先に読み込み、ほかのアプリの分で空きメモリが細切れになるのを防ぐ。
+        # 起動順は変えない。失敗したら通常の読み込みで再試行・記録する。
+        gc.collect()
+        try:
+            __import__("app_pad")
+        except Exception:
+            pass
         for name in LIST:
             row = {"id": name, "title": name, "about": "", "on": False, "error": ""}
             self.rows.append(row)
