@@ -131,7 +131,7 @@ export async function pave(C, a) {
       if (!s.fresh) { await ask('part', { box: B, clear: true }); s.fresh = 1; }
       let r = await read(); if (r.e) return { ok: false, why: r.e };
       if (!r.craft) return { ok: false, why: '島クリエイターの工事中ではありません。工事を始めて、敷く種類を選んでから呼んでください' };
-      const xm = (B[0] + B[2]) / 2, L = [[xm, B[1] - 3], [B[2] + 9, B[3]], [B[0] - 8, B[3]], [xm, B[3] + 17]].sort((p, q) => hyp(p[0] - r.pos[0], p[1] - r.pos[1]) - hyp(q[0] - r.pos[0], q[1] - r.pos[1]));
+      const xm = (B[0] + B[2]) / 2, L = [[xm, B[1] - 3], [B[2] + 9, B[3]], [B[0] - 8, B[3]]].filter(p => r.L.some(c => c[2] === '?')).sort((p, q) => hyp(p[0] - r.pos[0], p[1] - r.pos[1]) - hyp(q[0] - r.pos[0], q[1] - r.pos[1]));
       for (const p of L) { if (!r.L.some(c => c[2] === '?')) break; const w = await walk(C, p, { near: 1.2, calm: true }); if (w.more) return more(); await sleep(0.3); r = await read(); if (r.e) return { ok: false, why: r.e }; }
       const hid = r.L.filter(c => c[2] === '?').length, rock = r.L.filter(c => 'h~*^|o='.includes(c[2])).map(c => c.slice(0, 2)), bad = r.L.filter(c => c[2] !== '?' && !'h~*^|o='.includes(c[2]) && (c[2] === ':') === !!a.erase).map(c => c.slice(0, 2));
       const ring = async () => { const q = await ask('part', { box: [B[0] - 1, B[1] - 1, B[2] + 1, B[3] + 1] }), L = []; (q.rows || []).forEach((l, j) => [...l].forEach((c, i) => { if (c === ':' && (!i || !j || i > B[2] - B[0] + 1 || j > B[3] - B[1] + 1)) L.push([B[0] - 1 + i, B[1] - 1 + j]); })); return L; };
