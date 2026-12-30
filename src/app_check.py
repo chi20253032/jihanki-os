@@ -14,9 +14,30 @@ class Main:
 
     def __init__(self, a):
         self.a = a
+        self.lan = None
 
     def routes(self):
-        return {"GET /api/admin/check": (self.check, 2)}
+        return {"GET /api/admin/check": (self.check, 2),
+                "GET /api/admin/lan": (self.status, 2),
+                "POST /api/admin/lan": (self.measure, 2)}
+
+    def stop(self):
+        if self.lan:
+            self.lan.stop()
+
+    async def status(self, req, uid):
+        return {"running": bool(self.lan and self.lan.task),
+                "message": self.lan.message if self.lan else "測定前です"}
+
+    async def measure(self, req, uid):
+        if req.body.get("start") is True:
+            if not self.lan:
+                import lan_test
+                self.lan = lan_test.Test()
+            self.lan.start(req.ip, self.a.wlan)
+        else:
+            self.stop()
+        return await self.status(req, uid)
 
     async def check(self, req, uid):
         a = self.a

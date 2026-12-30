@@ -537,8 +537,9 @@ def deep(p, d, A, U, cf0):
             q, a = srv.recvfrom(100); t = time.time() + 2208988800 + off; srv.sendto(b"\x1c\x02" + b"\0" * 38 + struct.pack("!II", int(t), int(t % 1 * 2**32)), a)
     threading.Thread(target=ntp, daemon=True).start(); ny = lambda left: int(__import__("calendar").timegm((2027, 1, 1, 0, 0, 0)) - 9 * 3600 - left - time.time())
     p.kill(); (d / "data/config.json").write_text(json.dumps({**cf0, "ntp_host": "127.0.0.1", "ntp_port": srv.getsockname()[1], "power_up": 0, "power_test": 1})); p.boot(); _until(lambda: call("GET", "/api/time")["fine"]); t = [call("GET", "/api/time")["ms"] / 1000 - time.time() for _ in range(5)]; ok(all(abs(v - off) < .08 for v in t), "時計がミリ秒まで合う")
-    (d / "LEDLOG").touch(); p.kill(); (d / "data/config.json").write_text(json.dumps({**cf0, "ntp_host": "127.0.0.1", "ntp_port": srv.getsockname()[1], "power_up": 0, "power_test": 1, "shift": ny(16)})); p.boot(); time.sleep(5); ok(not call("GET", "/api/state")["nap"], "年越しの前は、おやすみに入らない")
-    _until(lambda: 0 < call("GET", "/api/time")["ms"] - 1798729200000 + 9500 < 9000, 150); k = len(p.text()); time.sleep(5.2); n5 = p.text()[k:].count("LED 1"); ok(4 <= n5 <= 7, "10秒前から、ランプが1秒ごとにひかる（5秒で%d回）" % n5)
+    # 起動に数秒かかるPCでも、5.2秒の測定に0時以降のお祝い点滅を含めない。
+    (d / "LEDLOG").touch(); p.kill(); (d / "data/config.json").write_text(json.dumps({**cf0, "ntp_host": "127.0.0.1", "ntp_port": srv.getsockname()[1], "power_up": 0, "power_test": 1, "shift": ny(28)})); p.boot(); time.sleep(5); ok(not call("GET", "/api/state")["nap"], "年越しの前は、おやすみに入らない")
+    _until(lambda: 0 < call("GET", "/api/time")["ms"] - 1798729200000 + 9500 < 1500, 240); k = len(p.text()); time.sleep(5.2); n5 = p.text()[k:].count("LED 1"); ok(4 <= n5 <= 7, "10秒前から、ランプが1秒ごとにひかる（5秒で%d回）" % n5)
     _until(lambda: call("GET", "/api/time")["ms"] > 1798729200500, 100); k = len(p.text()); time.sleep(2); ok(p.text()[k:].count("LED 1") >= 8, "0時からランプがお祝いの点滅をする"); (d / "LEDLOG").unlink()
     G(at="00:05", do="reboot"); p.kill(); (d / "data/config.json").write_text(json.dumps({**cf0, "plan_step": 1, "shift": ny(-297)})); p.boot(); time.sleep(6); ok("年越しか更新の確認中" in p.text() and p.p.poll() is None, "年越しの間は、予定の再起動をしない")
     # 停電に強い保存
