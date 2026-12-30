@@ -61,7 +61,7 @@ export async function walk(C, to, o = {}) {
     lost = 0; if (r.d < near) break;
     if (r.gate) { gates++; const g = await cross(C, r.gate, log); if (!g.ok) return bail(g.why, g); first = true; continue; }         // 1マス幅の橋や道
     if (r.d < 2.3) {                                      // 着く直前だけ、少しずつ合わせる
-      if (++pulse > 14) { if (r.d < (o.near ? 0.45 : 1.1)) break; return bail('あと少しの所で進めません', r); }
+      pulse++; if (o.near && o.near < 0.3 && pulse > 5 && r.d < 0.36) break; if (pulse > (o.near ? 9 : 14)) { if (r.d < (o.near ? 0.45 : 1.1)) break; return bail('あと少しの所で進めません', r); }
       const a0 = r.pos, vx = to[0] - a0[0], vy = to[1] - a0[1], side = pulse > 4 && slow > 1 && r.legs[0], [x, y] = side ? r.legs[0] : [vx / r.d, -vy / r.d];       // ふつうは、まっすぐ寄せる。動けないときだけ、よける道で
       const p = await play(`l(${Math.round(x * 72)},${Math.round(y * 72)}) ${Math.max(0.07, Math.min(0.4, r.d / 5.5 * gain)).toFixed(2)}`); if (p.e && ++err > 3) return bail(p.e, r);
       await sleep(0.55 + late); let q = await ask('track'); for (let k = 0; k < 4 && q.moved > 0.12; k++) { await sleep(0.2); q = await ask('track'); }      // 止まるまで待つ
