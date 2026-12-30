@@ -124,7 +124,7 @@ const stands = s => { const e = s.d.map((v, i) => s.at[i] + v * (s.n - 1)), L = 
 export async function pave(C, a) {
   const { ask, play, stop, eye, end } = C, B = [Math.min(a.from[0], a.to[0]), Math.min(a.from[1], a.to[1]), Math.max(a.from[0], a.to[0]), Math.max(a.from[1], a.to[1])].map(Math.floor);
   if (B[2] - B[0] > 47 || B[3] - B[1] > 47 || (B[2] - B[0] + 1) * (B[3] - B[1] + 1) > 400 || B[0] < 1 || B[1] < 1 || B[2] > 126 || B[3] > 102) return { ok: false, why: '1回に400マス、長さ48マスまでにしてください' };
-  const id = `${B}${a.erase ? '-' : '+'}`; let s = await eye.blind('job', { k: 'pave' }); if (!s || s.id !== id || Date.now() - s.t > 600000) s = { id, round: 0, had: 0, did: 0, t0: Date.now() };
+  const W = !!a.water, mark = W ? '~' : ':', no = W ? 'h*|o=' : 'h~*|o=', id = `${B}${a.erase ? '-' : '+'}${mark}`; let s = await eye.blind('job', { k: 'pave' }); if (!s || s.id !== id || Date.now() - s.t > 600000) s = { id, round: 0, had: 0, did: 0, t0: Date.now() };
   const keep = () => eye.blind('job', { k: 'pave', v: { ...s, t: Date.now() } }), more = async () => { await keep(); return { ok: false, more: true, why: 'まだ途中です。同じ内容でもう一度呼ぶと続きをします', done: s.did, left: s.todo?.length }; };
   const all = (B[2] - B[0] + 1) * (B[3] - B[1] + 1), read = async () => { const r = await ask('part', { box: B, raw: true }); return r.e ? r : { pos: r.pos, craft: r.craft, L: r.rows.flatMap((l, j) => [...l].map((c, i) => [B[0] + i, B[1] + j, c])) }; };
   for (;;) {
@@ -134,22 +134,22 @@ export async function pave(C, a) {
       if (!r.craft) return { ok: false, why: '島クリエイターの工事中ではありません。工事を始めて、敷く種類を選んでから呼んでください' };
       const xm = (B[0] + B[2]) / 2, L = [[xm, B[1] - 3], [B[2] + 9, B[3]], [B[0] - 8, B[3]]].filter(p => r.L.some(c => c[2] === '?')).sort((p, q) => hyp(p[0] - r.pos[0], p[1] - r.pos[1]) - hyp(q[0] - r.pos[0], q[1] - r.pos[1]));
       for (const p of L) { if (!r.L.some(c => c[2] === '?')) break; const w = await walk(C, p, { near: 1.2, calm: true }); if (w.more) return more(); await sleep(0.3); r = await read(); if (r.e) return { ok: false, why: r.e }; }
-      const hid = r.L.filter(c => c[2] === '?').length, rock = r.L.filter(c => 'h~*|o='.includes(c[2])).map(c => c.slice(0, 2)), bad = r.L.filter(c => c[2] !== '?' && !'h~*|o='.includes(c[2]) && (c[2] === ':') === !!a.erase).map(c => c.slice(0, 2));
-      const ring = async () => { const q = await ask('part', { box: [B[0] - 1, B[1] - 1, B[2] + 1, B[3] + 1] }), L = []; (q.rows || []).forEach((l, j) => [...l].forEach((c, i) => { if (c === ':' && (!i || !j || i > B[2] - B[0] + 1 || j > B[3] - B[1] + 1)) L.push([B[0] - 1 + i, B[1] - 1 + j]); })); return L; };
+      const hid = r.L.filter(c => c[2] === '?').length, rock = r.L.filter(c => no.includes(c[2])).map(c => c.slice(0, 2)), bad = r.L.filter(c => c[2] !== '?' && !no.includes(c[2]) && (c[2] === mark) === !!a.erase).map(c => c.slice(0, 2));
+      const ring = async () => { const q = await ask('part', { box: [B[0] - 1, B[1] - 1, B[2] + 1, B[3] + 1] }), L = []; (q.rows || []).forEach((l, j) => [...l].forEach((c, i) => { if (c === mark && (!i || !j || i > B[2] - B[0] + 1 || j > B[3] - B[1] + 1)) L.push([B[0] - 1 + i, B[1] - 1 + j]); })); return L; };
       if (!s.round) { s.first = bad.length; s.ring = (await ring()).map(String); }
       if (!bad.length) { const over = (await ring()).filter(c => !s.ring.includes(String(c))); await eye.blind('job', { k: 'pave', v: null }); return { ok: !hid, over: over.length ? over : undefined, cells: all, worked: s.first, checks: s.round + 1, hidden: hid || undefined, blocked: rock.length ? rock.slice(0, 20) : undefined, seconds: Math.round((Date.now() - s.t0) / 1000) }; }
       if (s.round && bad.length >= s.had && ++s.same > 1 || s.round > 7) { await eye.blind('job', { k: 'pave', v: null }); return { ok: false, why: '何度やっても変わらない所があります。写真で見てください', cells: bad.slice(0, 30), left: bad.length }; }
-      s.had = bad.length; s.same ||= 0; s.round++; s.todo = strips(bad, B); await keep();
+      s.had = bad.length; s.same ||= 0; s.round++; s.todo = strips(bad, B, W ? 1 : 22); await keep();
     }
     while (s.todo.length) {
       const q = await ask('see'); if (!q.pos) { const w = await C.wait('歩ける', 12, 3); if (!w.ok) return { ok: false, why: '地図が見えなくなりました' }; continue; }
       let best = null; s.todo.forEach((x, i) => stands(x).forEach(([p, d]) => { const c = hyp(p[0] - q.pos[0], p[1] - q.pos[1]) + (x.miss || 0) * 8 + (x.no?.includes(d.join()) ? 99 : 0); if (!best || c < best.c) best = { c, x, i, p, d }; }));
       if (best.c >= 99) { s.todo.splice(best.i, 1); continue; }
-      const need = best.x.n * 1.8 + 3 + best.c / 3; if (Date.now() + need * 1000 > end && Date.now() > end - 42000) return more();
+      const need = best.x.n * (W ? 3 : 1.8) + 3 + best.c / 3; if (Date.now() + need * 1000 > end && Date.now() > end - 42000) return more();
       const w = await walk(C, best.p, { near: 0.2, calm: true }); if (w.more) return more(); if (!w.ok) { best.x.no = [...(best.x.no || []), best.d.join()]; continue; }
       const l = `l(${best.d[0] * 100},${-best.d[1] * 100})`, n = best.x.n, k = best.d[0] ? 0 : 1, sg = best.d[k], last = best.p[k] + sg * n, N = Math.ceil((n - 1) / 0.42) + 1;      // 多めに送り、最後のマスを敷いたら止める。はみ出さない
       const p = await play(`${l} 0.05\nwait 0.25\n` + (n > 1 ? `repeat ${N}\n${l}+A 0.12\n${l} 0.75\nend` : `${l}+A 0.12\nwait 0.85`)); if (p.e) return { ok: false, why: p.e };
-      const t = Date.now() + (0.3 + (n > 1 ? N * 0.87 : 0.97)) * 1000 + 350; if (n === 1) await sleep(1.6);
+      const t = Date.now() + (0.3 + (n > 1 ? N * 0.87 : 0.97)) * 1000 + 350; if (n === 1) await sleep(W ? 2.6 : 1.6);
       else { let u = null, u2 = 9, since = Date.now(); while (Date.now() < t) { await sleep(0.1); const r = await ask('see'); if (!r.pos) continue; const left = (last - r.pos[k]) * sg; u2 = left; if (left < 1.65) break; if (u === null || Math.abs(left - u) > 0.25) { u = left; since = Date.now(); } else if (Date.now() - since > 5000) break; } await stop(); await sleep(0.45);
         const r = await ask('see'); if (r.pos && u2 < 1.65 && (last - r.pos[k]) * sg >= 1) {              // 最後の1マスは、手前のまん中に立ってから1回だけ押す
           const q = best.p.map((v, i) => i === k ? last - sg : v), w = await walk(C, q, { near: 0.24, calm: true }); if (w.ok) { await play(`${l} 0.05\nwait 0.25\n${l}+A 0.12\nwait 0.85`); await sleep(1.6); } } }

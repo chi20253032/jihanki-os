@@ -10,7 +10,7 @@ import VMAP from './vision.js';
 import * as BL from './blind.js';
 import * as WK from './work.js';
 
-const VER = '1.6.6';          // 変わったら、開いているページが自分で読み直す
+const VER = '1.6.7';          // 変わったら、開いているページが自分で読み直す
 const SCREEN = PAGE_HTML.replace('/*VISION*/', () => VISION).replace('__VER__', VER);
 
 const KEY = /^[0-9a-f]{48}$/, ROOM = /^[0-9a-f]{64}$/, EYE = /^[\w-]{24}$/;
@@ -64,7 +64,7 @@ const TOOLS = [
   tool('check', '地図の一部を、1マス1文字で細かく見る。崖の工事の前と後に使うと、掘り残し（^ が残る）や、まちがえて作った崖が、マスの場所つきで分かる。^ は水際や砂浜との境目にも出るので、前と比べて見る。キャラのピンの下は、少し前の様子になる。', { box: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 127 }, minItems: 4, maxItems: 4, description: '[左, 上, 右, 下] のマス。pos と同じ目盛り。最大60×60' } }, ['box'], true),
   tool('places', '場所の名前を覚える、消す、一覧を見る。何も書かなければ一覧。at を書かなければ、今いる場所を覚える。', { save: { type: 'string', maxLength: 20 }, at: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }, forget: { type: 'string', maxLength: 20 } }),
   tool('rules', 'あつ森の決まりのメモ。知らない操作の前に見る。c が game は、この島で確かめたこと、web はネットの話、unsure はあいまい。', { topic: { type: 'string', maxLength: 30, description: '書かなければ題の一覧' } }, [], true),
-  tool('pave', '石畳などの道を、まとめて敷く、または消す。始まりと終わりの角を書くと、その四角の中のまだの所だけを、まっすぐ一気に敷く。終わると地図を見て、すき間を自分で直す。先に島クリエイターの工事を始めて、敷く種類（消すときは地面）を選んでおく。「まだ途中」と返ったら、同じ内容でもう一度呼ぶ。人が頼んだときだけ使う。', { from: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '始まりの角の [横, 縦] のマス。このマスも入る' }, to: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '終わりの角の [横, 縦] のマス。このマスも入る' }, erase: { type: 'boolean', description: 'true なら消す' } }, ['from', 'to']),
+  tool('pave', '石畳などの道を、まとめて敷く、または消す。始まりと終わりの角を書くと、その四角の中のまだの所だけを、まっすぐ一気に敷く。終わると地図を見て、すき間を自分で直す。先に島クリエイターの工事を始めて、敷く種類（消すときは地面）を選んでおく。「まだ途中」と返ったら、同じ内容でもう一度呼ぶ。人が頼んだときだけ使う。', { from: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '始まりの角の [横, 縦] のマス。このマスも入る' }, to: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '終わりの角の [横, 縦] のマス。このマスも入る' }, erase: { type: 'boolean', description: 'true なら消す' }, water: { type: 'boolean', description: 'true なら石畳でなく水。先に河川工事を選んでおく。2マスより深い所は、外から届かないので分ける' } }, ['from', 'to']),
   tool('lap', '日付を変えて、増築や移設を1周進める。頼む（ask があるとき）→セーブ→日付を変えて始める→朝の会話→家の確認→セーブ、を days の順にくり返す。「まだ途中」と返ったら、何も書かずにもう一度呼ぶ。セーブが終わったと読めなければ、ソフトを終了しない。日付は読んで合っているときだけ決定する。12月31日には、できない。人が頼んだときだけ使う。', { days: { type: 'array', minItems: 1, maxItems: 4, items: { anyOf: [{ type: 'integer', minimum: 1, maximum: 30 }, { type: 'string', enum: ['auto'] }] }, description: '変える日を順に。ふつうは [30, 29]。auto は、本当の時刻に戻す' }, ask: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 40 }, description: '案内所のたぬきちに頼むときに選ぶ文を、順に全部。お金のかかるものは、人が決めたときだけ' }, house: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: '最初の日に、家ができたか地図で確かめる場所（扉の前のマス）' }, save: { type: 'boolean', description: '最後のセーブ。書かなければする' }, stop: { type: 'boolean', description: '進めている1周をやめる' } }),
   tool('spot', '家や建物を置く前の確認。地図の写真と、近い家までのマス数を返す。置く場所を決める前に必ず使い、写真を人に送る。', {}, [], true),
   tool('tune', '画面が見えるときに、歩く速さとすべる分を測る（約35秒）。画面が無いときに正確に歩くため。左右か上下に12マスほど空いた、道や広場で使う。人が頼んだときだけ使う。'),
