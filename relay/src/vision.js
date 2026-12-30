@@ -115,7 +115,7 @@ function scene(s){const at=(x,y)=>{const i=((y>>2)*480+(x>>2))*4;return[s[i],s[i
  let x0=1e9,x1=0,y0=1e9,y1=0,c=0,hy=0,hn=0;for(let y=120;y<760;y+=4)for(let x=900;x<1916;x+=4){const[r,g,b]=at(x,y);if(near(r,g,b,255,239,150,14)){c++;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)}else if(near(r,g,b,255,205,0,24)){hy+=y;hn++}}
  lum/=n;const talk=cream/k>.6,sys=teal/k>.6,box=c>2600&&x1-x0>200?{box:[x0,y0,x1-x0,y1-y0],pick:hn>40?Math.round(hy/hn):null}:null;
  const what=lum<14?'読み込み':box?'選択肢':talk||sys?(arrow>=20?'文の終わり':'文の途中'):phone/pn>.45?'スマホ':'ふつう';
- const cr=(x,y)=>near(...at(x,y),253,250,226,26),side=x0=>{let n=0;for(let y=92;y<164;y+=4){let o=0;for(let x=x0;x<x0+24;x+=4)o|=cr(x,y);n+=o}return n>=14};let ck=0;for(let x=1720;x<1864;x+=4)for(let y=60;y<190;y+=4)ck+=cr(x,y);const wk=side(1712)&&side(1844)&&ck<713;      // 右上の工事の印。ゆれるので、左右のふちを幅をもって見る
+ const cr=(x,y)=>near(...at(x,y),253,250,226,26),side=x0=>{let n=0;for(let y=92;y<164;y+=4){let o=0;for(let x=x0;x<x0+24;x+=4)o|=cr(x,y);n+=o}return n>=14};let ck=0;for(let x=1824;x<1868;x+=4)for(let y=44;y<92;y+=4)ck+=near(...at(x,y),136,127,99,20);const wk=side(1712)&&side(1844)&&ck>=30;      // 右上の工事の印。ゆれるので、左右のふちを幅をもって見て、茶色い丸の＋も数える（草地の印は白い）
  return{what,craft:wk,talk:talk||sys,arrow:arrow>=20,choice:box,idle:zl/zn>.5,lum:Math.round(lum)}}
 /* 2枚の画面が、どれだけちがうか（0〜100）。崖や穴が変わったかを見る */
 function diff(a,b,box){let s=0,n=0;const[x0,y0,x1,y1]=box||[0,0,480,270];for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=(y*480+x)*4;const d=Math.max(Math.abs(a[i]-b[i]),Math.abs(a[i+1]-b[i+1]),Math.abs(a[i+2]-b[i+2]));if(d>26)s++;n++}return+(s/n*100).toFixed(1)}

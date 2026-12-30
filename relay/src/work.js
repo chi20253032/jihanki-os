@@ -130,7 +130,7 @@ export async function pave(C, a) {
   for (;;) {
     if (!s.todo) {                                        // 地図を新しく見て、まだの所を探す。ピンの下は見えないので、少しよける
       if (!s.fresh) { await ask('part', { box: B, clear: true }); s.fresh = 1; }
-      let r = await read(); if (r.e) return { ok: false, why: r.e };
+      let r = await read(); for (let i = 0; i < 8 && !r.e && !r.craft; i++) { await sleep(0.5); r = await read(); } if (r.e) return { ok: false, why: r.e };       // 敷いた直後は、印が少しの間消える
       if (!r.craft) return { ok: false, why: '島クリエイターの工事中ではありません。工事を始めて、敷く種類を選んでから呼んでください' };
       const xm = (B[0] + B[2]) / 2, L = [[xm, B[1] - 3], [B[2] + 9, B[3]], [B[0] - 8, B[3]]].filter(p => r.L.some(c => c[2] === '?')).sort((p, q) => hyp(p[0] - r.pos[0], p[1] - r.pos[1]) - hyp(q[0] - r.pos[0], q[1] - r.pos[1]));
       for (const p of L) { if (!r.L.some(c => c[2] === '?')) break; const w = await walk(C, p, { near: 1.2, calm: true }); if (w.more) return more(); await sleep(0.3); r = await read(); if (r.e) return { ok: false, why: r.e }; }
